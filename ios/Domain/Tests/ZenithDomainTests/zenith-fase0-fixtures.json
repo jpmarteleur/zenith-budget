@@ -1,0 +1,804 @@
+{
+  "generated": "2026-12-04",
+  "repo": "jpmarteleur/zenith-budget",
+  "repoRef": "bea5e8a2520540d42836684ab875097e96b37bec (main at read time)",
+  "purpose": "Golden fixtures: la implementación Swift (o cualquier cliente nuevo) debe reproducir estos resultados exactos.",
+  "fixtures": [
+    {
+      "id": "F1",
+      "title": "Totals básicos del mes",
+      "source": "hooks/useBudget.ts expectedAmounts/actualAmounts/remainingToBudget/remainingToSpend",
+      "inputs": {
+        "month": "2026-12",
+        "subcategories": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Eating Out",
+              "expected": 250
+            }
+          ],
+          "Bills": [
+            {
+              "id": "b1",
+              "name": "Rent",
+              "expected": 2000
+            }
+          ],
+          "Savings": [
+            {
+              "id": "s1",
+              "name": "Vacation Fund",
+              "expected": 300
+            }
+          ],
+          "Investments": [
+            {
+              "id": "v1",
+              "name": "Brokerage",
+              "expected": 200
+            }
+          ],
+          "Debts": [
+            {
+              "id": "d1",
+              "name": "Student Loan",
+              "expected": 300
+            }
+          ]
+        },
+        "transactions": [
+          {
+            "date": "2026-12-15",
+            "category": "Income",
+            "subcategory": "Salary",
+            "amount": 5000,
+            "note": "Paycheck"
+          },
+          {
+            "date": "2026-12-02",
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "amount": 120.5,
+            "note": "Trader Joes"
+          },
+          {
+            "date": "2026-12-05",
+            "category": "Expenses",
+            "subcategory": "Eating Out",
+            "amount": 45.2,
+            "note": "Pizza"
+          },
+          {
+            "date": "2026-12-01",
+            "category": "Bills",
+            "subcategory": "Rent",
+            "amount": 2000,
+            "note": "Rent"
+          },
+          {
+            "date": "2026-12-20",
+            "category": "Savings",
+            "subcategory": "Vacation Fund",
+            "amount": 100,
+            "note": "Save"
+          }
+        ]
+      },
+      "expected": {
+        "expectedAmounts": {
+          "Income": 5000,
+          "Expenses": 750,
+          "Bills": 2000,
+          "Savings": 300,
+          "Investments": 200,
+          "Debts": 300
+        },
+        "actualAmounts": {
+          "Income": 5000,
+          "Expenses": 165.7,
+          "Bills": 2000,
+          "Savings": 100,
+          "Investments": 0,
+          "Debts": 0
+        },
+        "remainingToBudget": 1450,
+        "remainingToSpend": 2734.3
+      },
+      "note": ""
+    },
+    {
+      "id": "F2",
+      "title": "Subcategoría excluida: fuera de totales, visible por subcategoría",
+      "source": "hooks/useBudget.ts actualAmounts vs actualsBySubcategory",
+      "inputs": {
+        "subcategories": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Gifts",
+              "expected": 100,
+              "excludeFromBudget": true
+            }
+          ],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        },
+        "transactions": [
+          {
+            "date": "2026-12-03",
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "amount": 50,
+            "note": ""
+          },
+          {
+            "date": "2026-12-04",
+            "category": "Expenses",
+            "subcategory": "Gifts",
+            "amount": 80,
+            "note": ""
+          }
+        ]
+      },
+      "expected": {
+        "expectedExpenses": 500,
+        "actualExpenses": 50,
+        "actualsBySubcategoryExpenses": {
+          "Groceries": 50,
+          "Gifts": 80
+        },
+        "remainingToBudget": 4500,
+        "remainingToSpend": -50
+      },
+      "note": "actualAmounts salta la excluida; actualsBySubcategory NO la salta."
+    },
+    {
+      "id": "F3",
+      "title": "Transacción con subcategoría inexistente (renombrada/borrada)",
+      "source": "hooks/useBudget.ts actualAmounts (lookup por nombre exacto)",
+      "inputs": {
+        "subcategories": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Gifts",
+              "expected": 100,
+              "excludeFromBudget": true
+            }
+          ],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        },
+        "transactions": [
+          {
+            "date": "2026-12-03",
+            "category": "Expenses",
+            "subcategory": "OldName",
+            "amount": 70,
+            "note": ""
+          }
+        ]
+      },
+      "expected": {
+        "actualExpenses": 70,
+        "actualsBySubcategoryExpenses": {
+          "OldName": 70
+        }
+      },
+      "note": "Sin match no hay exclusión: cuenta en el total de categoría y aparece bajo el nombre histórico."
+    },
+    {
+      "id": "F4",
+      "title": "Clamp de día de mes",
+      "source": "utils/dates.ts monthDayToDate",
+      "inputs": {
+        "cases": [
+          {
+            "month": "2026-02",
+            "day_of_month": 31
+          },
+          {
+            "month": "2028-02",
+            "day_of_month": 31
+          },
+          {
+            "month": "2026-04",
+            "day_of_month": 31
+          },
+          {
+            "month": "2026-04",
+            "day_of_month": 0
+          },
+          {
+            "month": "2026-04",
+            "day_of_month": 15.9
+          }
+        ]
+      },
+      "expected": {
+        "dates": [
+          "2026-02-28",
+          "2028-02-29",
+          "2026-04-30",
+          "2026-04-01",
+          "2026-04-15"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "F5",
+      "title": "Vencimiento recurrente por fecha resuelta",
+      "source": "utils/dates.ts isDueOn",
+      "inputs": {
+        "cases": [
+          {
+            "month": "2026-04",
+            "day_of_month": 31,
+            "today": "2026-04-29"
+          },
+          {
+            "month": "2026-04",
+            "day_of_month": 31,
+            "today": "2026-04-30"
+          },
+          {
+            "month": "2026-03",
+            "day_of_month": 31,
+            "today": "2026-04-01"
+          },
+          {
+            "month": "2026-05",
+            "day_of_month": 1,
+            "today": "2026-04-30"
+          }
+        ]
+      },
+      "expected": {
+        "due": [
+          false,
+          true,
+          true,
+          false
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "F6",
+      "title": "Mes fuente al crear un mes",
+      "source": "utils/dates.ts resolveSourceMonth",
+      "inputs": {
+        "availableMonths": [
+          "2026-10",
+          "2026-11",
+          "2026-12"
+        ],
+        "cases": [
+          {
+            "target": "2027-01",
+            "source": "2026-10"
+          },
+          {
+            "target": "2027-01"
+          },
+          {
+            "target": "2026-09"
+          },
+          {
+            "target": "2027-01",
+            "source": "2025-01"
+          }
+        ]
+      },
+      "expected": {
+        "resolved": [
+          "2026-10",
+          "2026-12",
+          "2026-12",
+          "2026-12"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "F7",
+      "title": "Crear mes: copy / blank / scratch",
+      "source": "hooks/useBudget.ts createNewMonth",
+      "inputs": {
+        "sourceSubcategories": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Gifts",
+              "expected": 100,
+              "excludeFromBudget": true
+            }
+          ],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        }
+      },
+      "expected": {
+        "copy": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Gifts",
+              "expected": 100,
+              "excludeFromBudget": true
+            }
+          ],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        },
+        "blank": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 0
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 0
+            },
+            {
+              "id": "e2",
+              "name": "Gifts",
+              "expected": 0,
+              "excludeFromBudget": true
+            }
+          ],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        },
+        "scratch": {
+          "Income": [],
+          "Expenses": [],
+          "Bills": [],
+          "Savings": [],
+          "Investments": [],
+          "Debts": []
+        }
+      },
+      "note": "blank conserva estructura, IDs y excludeFromBudget; solo expected pasa a 0. copy conserva expected."
+    },
+    {
+      "id": "F8",
+      "title": "Backfill de subcategorías al aplicar recurrentes",
+      "source": "hooks/useBudget.ts backfillSubcategories",
+      "inputs": {
+        "subcategories": {
+          "Income": [
+            {
+              "id": "i1",
+              "name": "Salary",
+              "expected": 5000
+            }
+          ],
+          "Expenses": [
+            {
+              "id": "e1",
+              "name": "Groceries",
+              "expected": 500
+            },
+            {
+              "id": "e2",
+              "name": "Eating Out",
+              "expected": 250
+            }
+          ],
+          "Bills": [
+            {
+              "id": "b1",
+              "name": "Rent",
+              "expected": 2000
+            }
+          ],
+          "Savings": [
+            {
+              "id": "s1",
+              "name": "Vacation Fund",
+              "expected": 300
+            }
+          ],
+          "Investments": [
+            {
+              "id": "v1",
+              "name": "Brokerage",
+              "expected": 200
+            }
+          ],
+          "Debts": [
+            {
+              "id": "d1",
+              "name": "Student Loan",
+              "expected": 300
+            }
+          ]
+        },
+        "items": [
+          {
+            "rule_id": "r1",
+            "category": "Expenses",
+            "subcategory": "groceries",
+            "amount": 500,
+            "note": "",
+            "day_of_month": 2
+          },
+          {
+            "rule_id": "r2",
+            "category": "Expenses",
+            "subcategory": "Streaming",
+            "amount": 15,
+            "note": "",
+            "day_of_month": 9
+          }
+        ]
+      },
+      "expected": {
+        "resolvedSubcategories": [
+          "Groceries",
+          "Streaming"
+        ],
+        "created": true,
+        "streamingExpected": 0
+      },
+      "note": "Match case-insensitive adopta el casing existente; faltante se crea con expected 0."
+    },
+    {
+      "id": "F9",
+      "title": "Aplicar recurrentes: ya aplicadas se filtran; IDs duplicados error",
+      "source": "hooks/useBudget.ts applyRecurringToMonth + utils/recurring.ts recurringItemsError",
+      "inputs": {
+        "existingRecurringIds": [
+          "r1"
+        ],
+        "itemRuleIds": [
+          "r1",
+          "r2"
+        ],
+        "duplicateItemRuleIds": [
+          "r2",
+          "r2"
+        ]
+      },
+      "expected": {
+        "pendingRuleIds": [
+          "r2"
+        ],
+        "duplicateError": "Select each recurring rule only once.",
+        "emptyPendingIsSuccess": true
+      },
+      "note": ""
+    },
+    {
+      "id": "F10",
+      "title": "Auto-aplicación con watermark (advance-only)",
+      "source": "hooks/useRecurringAutoApply.ts",
+      "inputs": {
+        "month": "2026-12",
+        "today": "2026-12-10",
+        "watermark": 5,
+        "rules": [
+          {
+            "id": "rent",
+            "day_of_month": 1
+          },
+          {
+            "id": "internet",
+            "day_of_month": 10
+          },
+          {
+            "id": "netflix",
+            "day_of_month": 28
+          }
+        ],
+        "appliedRuleIds": []
+      },
+      "expected": {
+        "dueRuleIds": [
+          "internet"
+        ],
+        "dueWhenInternetApplied": [],
+        "watermarkAfterSuccess": 10
+      },
+      "note": "Rent día 1 no vuelve aunque no esté aplicada: el watermark 5 la deja atrás (protege borrados)."
+    },
+    {
+      "id": "F11",
+      "title": "Validación de transacción",
+      "source": "utils/transactions.ts transactionInputError",
+      "inputs": {
+        "month": "2026-12",
+        "cases": [
+          {
+            "date": "2027-01-05",
+            "amount": 10,
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "note": ""
+          },
+          {
+            "date": "2026-12-31",
+            "amount": 10,
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "note": ""
+          },
+          {
+            "date": "2026-12-10",
+            "amount": "NaN",
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "note": ""
+          },
+          {
+            "date": "2026-12-10",
+            "amount": -5,
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "note": ""
+          },
+          {
+            "date": "2026-12-10",
+            "amount": 10,
+            "category": "Expenses",
+            "subcategory": "  ",
+            "note": ""
+          }
+        ]
+      },
+      "expected": {
+        "errors": [
+          "Choose a valid date within this budget month.",
+          null,
+          "Enter a valid amount.",
+          null,
+          "Choose or enter a subcategory."
+        ]
+      },
+      "note": "Monto negativo finito PASA esta validación (solo exige finito). Decisión Swift: preservar o endurecer a >= 0."
+    },
+    {
+      "id": "F12",
+      "title": "Decodificación de parseo IA",
+      "source": "utils/transactions.ts decodeParsedTransaction",
+      "inputs": {
+        "cases": [
+          {
+            "amount": -12.5,
+            "category": "Expenses",
+            "subcategory": " Groceries ",
+            "note": "x",
+            "extra": 1
+          },
+          {
+            "amount": 10,
+            "category": "Food",
+            "subcategory": "X",
+            "note": ""
+          },
+          {
+            "amount": "10",
+            "category": "Expenses",
+            "subcategory": "X",
+            "note": ""
+          }
+        ]
+      },
+      "expected": {
+        "decoded": [
+          {
+            "amount": 12.5,
+            "category": "Expenses",
+            "subcategory": "Groceries",
+            "note": "x"
+          },
+          null,
+          null
+        ]
+      },
+      "note": "Solo amount/category/subcategory/note; amount pasa a absoluto; campos extra se descartan."
+    },
+    {
+      "id": "F13",
+      "title": "Presentación: estado del plan y actividad por categoría",
+      "source": "utils/budget-presentation.ts planStatus/categoryActivity",
+      "inputs": {
+        "balances": [
+          0.004,
+          0.005,
+          -0.005
+        ],
+        "expenses": {
+          "expected": 500,
+          "actual": 620
+        },
+        "savings": {
+          "expected": 300,
+          "actual": 100
+        }
+      },
+      "expected": {
+        "planStatus": [
+          "allocated",
+          "available",
+          "overallocated"
+        ],
+        "expensesOver": {
+          "amount": 120,
+          "label": "over",
+          "delta_cents": -12000,
+          "verb": "used",
+          "percent": 124.0
+        },
+        "savingsGoal": {
+          "amount": 100,
+          "label": "saved",
+          "delta_cents": -20000,
+          "verb": "saved",
+          "percent": 33.33
+        }
+      },
+      "note": "Tolerancia de medio centavo para display; los totales guardados no se redondean. Goal categories cuentan hacia arriba."
+    },
+    {
+      "id": "F14",
+      "title": "Balance de planificación tras editar una asignación",
+      "source": "utils/budget-presentation.ts planningBalanceAfterEdit",
+      "inputs": {
+        "balance": 1450,
+        "cases": [
+          {
+            "category": "Expenses",
+            "currentExpected": 500,
+            "newExpected": 600,
+            "excluded": false
+          },
+          {
+            "category": "Income",
+            "currentExpected": 5000,
+            "newExpected": 5500,
+            "excluded": false
+          },
+          {
+            "category": "Expenses",
+            "currentExpected": 500,
+            "newExpected": 600,
+            "excluded": true
+          }
+        ]
+      },
+      "expected": {
+        "balances": [
+          1350,
+          1950,
+          1450
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "F15",
+      "title": "Clasificación de escritura incierta",
+      "source": "hooks/useBudget.ts transactionWriteFailure + utils/recurring.ts recurringWriteFailure",
+      "inputs": {
+        "cases": [
+          {
+            "code": "23505",
+            "status": 409
+          },
+          {
+            "code": null,
+            "status": 0
+          },
+          {
+            "code": "PGRST",
+            "status": 400
+          },
+          {
+            "code": "23505",
+            "status": 200
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "retryable": true,
+            "uncertain": false
+          },
+          {
+            "retryable": false,
+            "uncertain": true
+          },
+          {
+            "retryable": false,
+            "uncertain": true
+          },
+          {
+            "retryable": false,
+            "uncertain": true
+          }
+        ]
+      },
+      "note": "Rechazo SQL (código 5 chars con dígito + HTTP 4xx/5xx) = reintentable. Todo lo demás = incierto: recargar antes de reintentar."
+    }
+  ]
+}
