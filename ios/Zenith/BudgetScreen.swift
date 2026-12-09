@@ -49,6 +49,10 @@ private struct MonthContent: View {
     let repository: any BudgetRepository
     @State private var state = LoadState.loading
     @State private var isFetching = false
+    @State private var gate = ActivityWriteGate()
+    @State private var editor: TransactionEditorMode?
+    @State private var writeMessage: String?
+    @State private var reloadFailed = false
 
     private enum LoadState {
         case loading, absent, failed, loaded(BudgetMonth)
@@ -64,27 +68,108 @@ private struct MonthContent: View {
             case .failed:
                 status("Couldn’t load your budget", icon: "exclamationmark.circle", detail: "Check your connection and try again.")
             case .loaded(let budget):
-                monthList(budget).refreshable { await load() }
+                monthList(budget).refreshable { if editor == nil { await load() } }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
         .task { await load() }
+        .sheet(item: $editor, onDismiss: clearFormError) { mode in
+            if case .loaded(let budget) = state {
+                TransactionEditor(
+                    mode: mode, month: month, subcategories: budget.subcategories,
+                    isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
+                    message: activityMessage,
+                    save: { details, createSubcategory in await save(details, createSubcategory: createSubcategory, mode: mode) },
+                    delete: { transaction in await delete(transaction) },
+                    reload: { await load() }
+                )
+            }
+        }
     }
 
     private func load() async {
-        guard !isFetching else { return }
+        guard !isFetching, !gate.isWriting else { return }
         isFetching = true
+        reloadFailed = false
         defer { isFetching = false }
         do {
             let budget = try await repository.load(month: month, userID: userID)
             try Task.checkCancellation()
+            if gate.requiresReload { editor = nil }
+            gate.didReload()
+            writeMessage = nil
             state = budget.map(LoadState.loaded) ?? .absent
         } catch is CancellationError {
             return
         } catch {
-            if !Task.isCancelled { state = .failed }
+            guard !Task.isCancelled else { return }
+            if case .loaded = state { reloadFailed = true } else { state = .failed }
         }
+    }
+
+    private var activityMessage: String? {
+        guard reloadFailed else { return writeMessage }
+        let detail = "Could not reload activity. Check your connection and try again."
+        return gate.requiresReload ? [writeMessage, detail].compactMap { $0 }.joined(separator: "\n\n") : detail
+    }
+
+    private var canWrite: Bool {
+        !gate.isWriting && !gate.requiresReload && !isFetching
+    }
+
+    private func clearFormError() {
+        if !gate.requiresReload { writeMessage = nil }
+    }
+
+    private func save(_ details: TransactionDetails, createSubcategory: Bool, mode: TransactionEditorMode) async -> String? {
+        guard case .loaded(var budget) = state, canWrite, gate.begin() else { return nil }
+        writeMessage = nil
+        reloadFailed = false
+        var prepared: PreparedAddition?
+        do {
+            let row: TransactionRow
+            switch mode {
+            case .add:
+                let addition = try await repository.prepareAddition(details, createSubcategory: createSubcategory, month: month, userID: userID)
+                prepared = addition
+                budget.subcategories = addition.subcategories
+                state = .loaded(budget)
+                row = try await repository.insert(addition.details, month: month, userID: userID)
+            case .edit(let original):
+                row = try await repository.update(details, id: original.id, month: month, userID: userID)
+            }
+            budget.record(row)
+            state = .loaded(budget)
+            gate.finish()
+            editor = nil
+            return nil
+        } catch {
+            reportWriteFailure(error, subcategorySaved: prepared?.createdSubcategory == true)
+            return prepared?.details.subcategory
+        }
+    }
+
+    private func delete(_ transaction: TransactionRow) async {
+        guard case .loaded(var budget) = state, canWrite, gate.begin() else { return }
+        writeMessage = nil
+        reloadFailed = false
+        do {
+            try await repository.delete(id: transaction.id, month: month, userID: userID)
+            budget.transactions.removeAll { $0.id == transaction.id }
+            state = .loaded(budget)
+            gate.finish()
+            editor = nil
+        } catch {
+            reportWriteFailure(error)
+        }
+    }
+
+    private func reportWriteFailure(_ error: any Error, subcategorySaved: Bool = false) {
+        let failure = error as? TransactionWriteFailure
+        let message = failure?.message ?? "Could not complete the request. Reload activity and check the result before trying again."
+        writeMessage = subcategorySaved ? "The new subcategory was saved. \(message)" : message
+        gate.finish(requiresReload: failure?.requiresReload ?? true)
     }
 
     private func status(_ title: String, icon: String, detail: String) -> some View {
@@ -102,24 +187,53 @@ private struct MonthContent: View {
     }
 
     private func monthList(_ budget: BudgetMonth) -> some View {
-        List {
+        let totals = budget.totals
+        return List {
+            if let activityMessage, gate.requiresReload || reloadFailed {
+                Section {
+                    Label(activityMessage, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                    Button("Reload activity") { Task { await load() } }
+                        .disabled(isFetching || gate.isWriting)
+                }
+            }
             Section("This month") {
-                let remaining = budget.totals.remainingToBudget
+                let remaining = totals.remainingToBudget
                 let shownRemaining = BudgetCalculator.planStatus(remaining) == .allocated ? 0 : remaining
                 AmountRow(label: "Remaining to allocate", amount: shownRemaining, highlightNegative: true)
-                AmountRow(label: "Remaining to spend", amount: budget.totals.remainingToSpend, highlightNegative: true)
+                AmountRow(label: "Remaining to spend", amount: totals.remainingToSpend, highlightNegative: true)
             }
             Section("Categories") {
-                ForEach(budget.totals.categories, id: \.category) { category in
+                ForEach(totals.categories, id: \.category) { category in
                     CategorySummary(category: category)
                 }
             }
             Section("Transactions") {
+                Button {
+                    editor = .add
+                } label: {
+                    Label(budget.transactions.isEmpty ? "Add first transaction" : "Add transaction", systemImage: "plus.circle.fill")
+                }
+                .disabled(!canWrite)
                 if budget.transactions.isEmpty {
                     Text("No transactions this month.").foregroundStyle(.secondary)
                 } else {
                     ForEach(budget.transactions) { transaction in
-                        TransactionSummary(transaction: transaction)
+                        Button {
+                            editor = .edit(transaction)
+                        } label: {
+                            HStack {
+                                TransactionSummary(transaction: transaction)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Edit or delete transaction")
+                        .disabled(!canWrite)
                     }
                 }
             }

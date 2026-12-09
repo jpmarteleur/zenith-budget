@@ -1,6 +1,6 @@
 import Foundation
 
-// Pure rules from the Phase 0 contract. The iOS app has no write or parsing client.
+// Pure rules from the Phase 0 contract.
 enum MonthPlan {
     enum Mode { case copy, blank, scratch }
 
@@ -96,7 +96,7 @@ enum RecurringEngine {
     }
 }
 
-enum TransactionValidation {
+public enum TransactionValidation {
     struct Fields: Decodable {
         let date: String?
         let amount: Decimal?
@@ -105,6 +105,14 @@ enum TransactionValidation {
         let note: String?
 
         enum CodingKeys: String, CodingKey { case date, amount, category, subcategory, note }
+
+        init(_ details: TransactionDetails) {
+            date = details.date
+            amount = details.amount
+            category = details.category
+            subcategory = details.subcategory
+            note = details.note
+        }
 
         init(from decoder: any Decoder) throws {
             let raw = try decoder.container(keyedBy: CodingKeys.self)
@@ -132,6 +140,33 @@ enum TransactionValidation {
         return nil
     }
 
+    public static func inputError(_ details: TransactionDetails, month: String) -> String? {
+        inputError(Fields(details), month: month)
+    }
+
+    public static func parseAmount(_ input: String, locale: Locale) -> Decimal? {
+        let separator = locale.decimalSeparator ?? "."
+        let amount = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: separator, with: ".")
+        guard amount.wholeMatch(of: /[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/) != nil,
+              let value = Decimal(string: amount, locale: Locale(identifier: "en_US_POSIX")), value.isFinite else { return nil }
+        return value
+    }
+
+    public static func existingSubcategory(for details: TransactionDetails, in subcategories: Subcategories) -> String? {
+        let key = details.subcategory.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8
+        return subcategories[details.category].first { $0.name.lowercased().utf8.elementsEqual(key) }?.name
+    }
+
+    public static func allowsEdit(_ details: TransactionDetails, original: TransactionDetails, in subcategories: Subcategories) -> Bool {
+        (details.category == original.category && sameName(details.subcategory, original.subcategory))
+            || subcategories[details.category].contains { sameName($0.name, details.subcategory) }
+    }
+
+    public static func sameName(_ first: String, _ second: String) -> Bool {
+        first.utf8.elementsEqual(second.utf8)
+    }
+
     static func decodeParsed(_ fields: Fields) -> Parsed? {
         guard let amount = fields.amount, amount.isFinite,
               let category = fields.category, let note = fields.note,
@@ -140,16 +175,16 @@ enum TransactionValidation {
     }
 }
 
-enum WriteDisposition {
+public enum WriteDisposition {
     case rejected, uncertain
 
-    static func classify(code: String?, status: Int) -> Self {
+    public static func classify(code: String?, status: Int) -> Self {
         guard (400..<600).contains(status), let bytes = code?.utf8, bytes.count == 5,
               bytes.contains(where: { (48...57).contains($0) }),
               bytes.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else { return .uncertain }
         return .rejected
     }
 
-    var retryable: Bool { self == .rejected }
-    var uncertain: Bool { self == .uncertain }
+    public var retryable: Bool { self == .rejected }
+    public var uncertain: Bool { self == .uncertain }
 }

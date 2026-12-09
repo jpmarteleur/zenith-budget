@@ -18,7 +18,7 @@ public enum BudgetCategory: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public struct Subcategory: Decodable, Equatable, Sendable {
+public struct Subcategory: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let expected: Decimal
@@ -32,7 +32,7 @@ public struct Subcategory: Decodable, Equatable, Sendable {
     }
 }
 
-public struct Subcategories: Decodable, Equatable, Sendable {
+public struct Subcategories: Codable, Equatable, Sendable {
     private var values: [BudgetCategory: [Subcategory]]
 
     public init() {
@@ -54,12 +54,17 @@ public struct Subcategories: Decodable, Equatable, Sendable {
         set { values[category] = newValue }
     }
 
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }))
+    }
+
     public static func == (lhs: Self, rhs: Self) -> Bool {
         BudgetCategory.allCases.allSatisfy { lhs[$0] == rhs[$0] }
     }
 }
 
-public struct TransactionDetails: Decodable, Equatable, Sendable {
+public struct TransactionDetails: Codable, Equatable, Sendable {
     public let date: String
     public let category: BudgetCategory
     public let subcategory: String
@@ -72,6 +77,10 @@ public struct TransactionDetails: Decodable, Equatable, Sendable {
         self.subcategory = subcategory
         self.amount = amount
         self.note = note
+    }
+
+    public func withSubcategory(_ name: String) -> Self {
+        Self(date: date, category: category, subcategory: name, amount: amount, note: note)
     }
 }
 
