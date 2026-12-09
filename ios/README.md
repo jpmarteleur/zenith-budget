@@ -1,6 +1,6 @@
 # Zenith para iPhone
 
-SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. El proyecto y sus dependencias fijadas se compilaron con Xcode 27.2. La app muestra el mes local en solo lectura. Guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. El proyecto y sus dependencias fijadas se compilaron con Xcode 27.2. En el mes local podés agregar, editar y borrar transacciones en un presupuesto existente. La app guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
 
 ## Verificación local
 
@@ -11,7 +11,7 @@ xcodebuild -project ios/Zenith.xcodeproj -scheme Zenith -destination 'platform=i
 swift test --package-path ios/Domain
 ```
 
-Los tests de dominio usan los 15 fixtures de Fase 0. La copia del fixture en el repo corrige el tercer resultado de F14 a `1450`, el saldo que conserva una asignación excluida según la spec y el código web.
+Los tests de dominio usan los 15 fixtures de Fase 0 y casos de transacciones manuales derivados de la web. La copia del fixture en el repo corrige el tercer resultado de F14 a `1450`, el saldo que conserva una asignación excluida según la spec y el código web.
 
 ## Probar en iPhone
 
