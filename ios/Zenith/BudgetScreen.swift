@@ -11,7 +11,7 @@ struct BudgetScreen: View {
 
     var body: some View {
         NavigationStack {
-            MonthContent(month: month, userID: userID, repository: repository)
+            MonthContent(month: month, userID: userID, repository: repository, session: session)
                 .id(month)
                 .navigationTitle(monthTitle)
                 .toolbar {
@@ -47,15 +47,28 @@ private struct MonthContent: View {
     let month: String
     let userID: UUID
     let repository: any BudgetRepository
+    let session: SessionModel
     @State private var state = LoadState.loading
     @State private var isFetching = false
     @State private var gate = ActivityWriteGate()
-    @State private var editor: TransactionEditorMode?
+    @State private var editor: MonthEditor?
     @State private var writeMessage: String?
     @State private var reloadFailed = false
 
     private enum LoadState {
         case loading, absent, failed, loaded(BudgetMonth)
+    }
+
+    private enum MonthEditor: Identifiable {
+        case transaction(TransactionEditorMode)
+        case allocation(BudgetCategory, Subcategory)
+
+        var id: String {
+            switch self {
+            case .transaction(let mode): mode.original?.id.uuidString ?? "new-transaction"
+            case .allocation(let category, let item): "\(category.rawValue):\(item.id)"
+            }
+        }
     }
 
     var body: some View {
@@ -74,16 +87,32 @@ private struct MonthContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
         .task { await load() }
-        .sheet(item: $editor, onDismiss: clearFormError) { mode in
+        .sheet(item: $editor, onDismiss: clearFormError) { editor in
             if case .loaded(let budget) = state {
-                TransactionEditor(
-                    mode: mode, month: month, subcategories: budget.subcategories,
-                    isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
-                    message: activityMessage,
-                    save: { details, createSubcategory in await save(details, createSubcategory: createSubcategory, mode: mode) },
-                    delete: { transaction in await delete(transaction) },
-                    reload: { await load() }
-                )
+                switch editor {
+                case .transaction(let mode):
+                    TransactionEditor(
+                        mode: mode, month: month, subcategories: budget.subcategories,
+                        isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
+                        message: activityMessage,
+                        parse: { text in
+                            try await session.parseTransaction(text, subcategories: budget.subcategories, userID: userID)
+                        },
+                        save: { details, newAllocation in await save(details, newAllocation: newAllocation, mode: mode) },
+                        delete: { transaction in await delete(transaction) },
+                        reload: { await load() }
+                    )
+                case .allocation(let category, let item):
+                    AllocationEditor(
+                        category: category, item: item, balance: budget.totals.remainingToBudget,
+                        isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
+                        message: activityMessage,
+                        save: { expected, excluded in
+                            await saveAllocation(category: category, item: item, expected: expected, excluded: excluded)
+                        },
+                        reload: { await load() }
+                    )
+                }
             }
         }
     }
@@ -122,7 +151,7 @@ private struct MonthContent: View {
         if !gate.requiresReload { writeMessage = nil }
     }
 
-    private func save(_ details: TransactionDetails, createSubcategory: Bool, mode: TransactionEditorMode) async -> String? {
+    private func save(_ details: TransactionDetails, newAllocation: Decimal?, mode: TransactionEditorMode) async -> String? {
         guard case .loaded(var budget) = state, canWrite, gate.begin() else { return nil }
         writeMessage = nil
         reloadFailed = false
@@ -131,7 +160,7 @@ private struct MonthContent: View {
             let row: TransactionRow
             switch mode {
             case .add:
-                let addition = try await repository.prepareAddition(details, createSubcategory: createSubcategory, month: month, userID: userID)
+                let addition = try await repository.prepareAddition(details, newAllocation: newAllocation, month: month, userID: userID)
                 prepared = addition
                 budget.subcategories = addition.subcategories
                 state = .loaded(budget)
@@ -147,6 +176,22 @@ private struct MonthContent: View {
         } catch {
             reportWriteFailure(error, subcategorySaved: prepared?.createdSubcategory == true)
             return prepared?.details.subcategory
+        }
+    }
+
+    private func saveAllocation(category: BudgetCategory, item: Subcategory, expected: Decimal, excluded: Bool) async {
+        guard case .loaded(var budget) = state, canWrite, gate.begin() else { return }
+        writeMessage = nil
+        reloadFailed = false
+        do {
+            budget.subcategories = try await repository.saveAllocation(
+                category: category, original: item, expected: expected, excluded: excluded, month: month, userID: userID
+            )
+            state = .loaded(budget)
+            gate.finish()
+            editor = nil
+        } catch {
+            reportWriteFailure(error)
         }
     }
 
@@ -205,12 +250,14 @@ private struct MonthContent: View {
             }
             Section("Categories") {
                 ForEach(totals.categories, id: \.category) { category in
-                    CategorySummary(category: category)
+                    CategorySummary(category: category, canEdit: canWrite) { item in
+                        editor = .allocation(category.category, item)
+                    }
                 }
             }
             Section("Transactions") {
                 Button {
-                    editor = .add
+                    editor = .transaction(.add)
                 } label: {
                     Label(budget.transactions.isEmpty ? "Add first transaction" : "Add transaction", systemImage: "plus.circle.fill")
                 }
@@ -220,7 +267,7 @@ private struct MonthContent: View {
                 } else {
                     ForEach(budget.transactions) { transaction in
                         Button {
-                            editor = .edit(transaction)
+                            editor = .transaction(.edit(transaction))
                         } label: {
                             HStack {
                                 TransactionSummary(transaction: transaction)
@@ -244,6 +291,8 @@ private struct MonthContent: View {
 
 private struct CategorySummary: View {
     let category: CategoryTotals
+    let canEdit: Bool
+    let edit: (Subcategory) -> Void
 
     var body: some View {
         if category.subcategories.isEmpty {
@@ -281,22 +330,45 @@ private struct CategorySummary: View {
 
     private var subcategories: some View {
         ForEach(Array(category.subcategories.enumerated()), id: \.offset) { _, activity in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(activity.name).font(.subheadline.bold())
-                if let plan = activity.planned {
-                    AmountRow(label: "Planned", amount: plan.expected)
-                    if plan.excludeFromBudget == true {
-                        Text("Excluded from totals").font(.caption).foregroundStyle(.secondary)
+            if let plan = activity.planned {
+                Button {
+                    edit(plan)
+                } label: {
+                    HStack {
+                        subcategoryDetails(activity)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }
+                    .contentShape(Rectangle())
                 }
-                AmountRow(label: "Recorded", amount: activity.actual)
+                .buttonStyle(.plain)
+                .accessibilityHint("Edit allocation")
+                .disabled(!canEdit)
+            } else {
+                subcategoryDetails(activity)
             }
-            .padding(.vertical, 4)
         }
+    }
+
+    private func subcategoryDetails(_ activity: SubcategoryActivity) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(activity.name).font(.subheadline.bold())
+            if let plan = activity.planned {
+                AmountRow(label: "Planned", amount: plan.expected)
+                if plan.excludeFromBudget == true {
+                    Text("Excluded from totals").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            AmountRow(label: "Recorded", amount: activity.actual)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
-private struct AmountRow: View {
+struct AmountRow: View {
     let label: String
     let amount: Decimal
     var highlightNegative = false

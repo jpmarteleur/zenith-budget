@@ -1,6 +1,6 @@
-import type { CategoryName, Transaction } from '../types';
-import { CATEGORY_NAMES } from '../types';
-import { monthDayToDate, todayKey } from './dates';
+import type { CategoryName, Transaction } from '../types.js';
+import { CATEGORY_NAMES } from '../types.js';
+import { monthDayToDate, todayKey } from './dates.js';
 
 export type TransactionInput = Pick<Transaction, 'date' | 'amount' | 'category' | 'subcategory' | 'note'>;
 export interface TransactionDraft {

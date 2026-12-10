@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { useBudget } from '../hooks/useBudget';
 import type { Subcategories } from '../types';
+import { GUEST_USER_ID } from '../contexts/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { parseTransactionText } from '../services/geminiService';
 import { draftInput, transactionDraft, transactionDraftError } from '../utils/transactions';
 import type { TransactionDraft } from '../utils/transactions';
@@ -18,9 +20,13 @@ interface TransactionFormProps {
 
 const TransactionForm: React.FC<TransactionFormProps> = ({ addTransaction, addSubcategory, subcategories, onClose, selectedMonth, returnFocusRef }) => {
   const id = useId();
-  const [tab, setTab] = useState<'quick' | 'manual'>('quick');
+  const { currentUser } = useAuth();
+  const canParse = !!currentUser && currentUser.id !== GUEST_USER_ID;
+  const [entryTab, setTab] = useState<'quick' | 'manual'>('quick');
+  const tab = canParse ? entryTab : 'manual';
   const [text, setText] = useState('');
-  const [review, setReview] = useState(false);
+  const [reviewing, setReview] = useState(false);
+  const review = canParse && reviewing;
   const [quickDraft, setQuickDraft] = useState(() => transactionDraft(selectedMonth));
   const [manualDraft, setManualDraft] = useState(() => transactionDraft(selectedMonth));
   const [quickNew, setQuickNew] = useState(false);
@@ -48,11 +54,11 @@ const TransactionForm: React.FC<TransactionFormProps> = ({ addTransaction, addSu
 
   const handleParse = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!text.trim() || busyRef.current || uncertain) return;
+    if (!currentUser || !canParse || !text.trim() || busyRef.current || uncertain) return;
     if (parsedText.current === text) { setReview(true); setError(null); return; }
     busyRef.current = true; setBusy('parse'); setError(null);
     try {
-      const parsed = await parseTransactionText(text, subcategories);
+      const parsed = await parseTransactionText(text, subcategories, currentUser.id);
       if (!parsed) { setError('Could not read this transaction. Try rephrasing it or choose Manual.'); return; }
       const existing = subcategories[parsed.category]?.find(sub => sub.name.toLowerCase() === parsed.subcategory.toLowerCase());
       parsedText.current = text;
@@ -112,7 +118,7 @@ const TransactionForm: React.FC<TransactionFormProps> = ({ addTransaction, addSu
       </div>
     }>
       {error && <p role="alert" className="mb-5 rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm leading-relaxed text-danger">{error}</p>}
-      {!review && <div role="tablist" aria-label="Transaction entry method" className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-black/5 p-1">
+      {canParse && !review && <div role="tablist" aria-label="Transaction entry method" className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-black/5 p-1">
         {(['quick', 'manual'] as const).map(method => <button key={method} ref={element => { tabRefs.current[method] = element; }} type="button" role="tab" id={`${id}-${method}`} aria-selected={tab === method} aria-controls={`${id}-entry`} tabIndex={tab === method ? 0 : -1} disabled={!!busy || uncertain} onClick={() => { setTab(method); setError(null); }} onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
@@ -120,7 +126,7 @@ const TransactionForm: React.FC<TransactionFormProps> = ({ addTransaction, addSu
           setTab(next); setError(null); tabRefs.current[next]?.focus();
         }} className={`min-h-11 rounded-lg text-sm font-semibold disabled:opacity-50 ${TRANSACTION_FOCUS} ${tab === method ? 'bg-green-mint text-house-green' : 'text-black/60 hover:bg-white/60'}`}>{method === 'quick' ? 'Quick entry' : 'Manual'}</button>)}
       </div>}
-      <div id={`${id}-entry`} role={!review ? 'tabpanel' : undefined} aria-labelledby={!review ? `${id}-${tab}` : undefined}>
+      <div id={`${id}-entry`} role={canParse && !review ? 'tabpanel' : undefined} aria-labelledby={canParse && !review ? `${id}-${tab}` : undefined}>
         <form id={`${id}-form`} onSubmit={showFields ? handleSave : handleParse}>
           <fieldset disabled={!!busy || uncertain} className="min-w-0 disabled:opacity-60">
             {showFields ? <TransactionFields amountRef={amountRef} draft={draft} onChange={changeDraft} selectedMonth={selectedMonth} subcategories={subcategories} creatingNew={creatingNew} onCreatingChange={changeCreating} plannedAmount={plannedAmount} onPlannedAmountChange={tab === 'quick' ? setPlannedAmount : undefined} /> : <div>

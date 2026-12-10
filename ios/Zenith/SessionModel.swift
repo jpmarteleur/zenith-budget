@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Supabase
+import ZenithDomain
 
 enum ZenithConnection {
     static let callback = URL(string: "\(Bundle.main.bundleIdentifier ?? "com.jpmarteleur.zenith")://auth/callback")!
@@ -33,6 +34,15 @@ final class SessionModel {
 
     init(auth: AuthClient) {
         self.auth = auth
+    }
+
+    func parseTransaction(_ text: String, subcategories: Subcategories, userID: UUID) async throws -> TransactionDetails {
+        guard let session = try? await auth.session, session.user.id == userID, self.userID == userID else {
+            throw TransactionParser.Failure.signInRequired
+        }
+        let proposal = try await TransactionParser.parse(text, subcategories: subcategories, token: session.accessToken)
+        guard auth.currentUser?.id == userID, self.userID == userID else { throw CancellationError() }
+        return proposal
     }
 
     func watch() async {

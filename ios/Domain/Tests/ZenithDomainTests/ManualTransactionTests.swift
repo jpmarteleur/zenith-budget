@@ -20,6 +20,18 @@ struct ManualTransactionTests {
         #expect(TransactionValidation.parseAmount("-0,01", locale: Locale(identifier: "es_UY")) == Decimal(string: "-0.01"))
     }
 
+    @Test func proposalUsesTheClientsDateAndOnlyReadsReviewFields() {
+        let payload = Data(#"{"amount":-0.01,"category":"Expenses","subcategory":" Café ","note":"prueba 0.01","date":"2025-01-01","id":"unexpected"}"#.utf8)
+        let proposal = TransactionValidation.parsedProposal(from: payload, today: "2024-02-29")
+        #expect(proposal == TransactionDetails(date: "2024-02-29", category: .expenses, subcategory: "Café",
+                                               amount: Decimal(string: "0.01")!, note: "prueba 0.01"))
+    }
+
+    @Test(arguments: ["08007", "40003"])
+    func unknownDatabaseOutcomeRequiresReload(_ code: String) {
+        #expect(WriteDisposition.classify(code: code, status: 500).uncertain)
+    }
+
     // transactionMonthBounds uses the last real day of the month.
     @Test func datesStayInTheBudgetMonth() {
         #expect(TransactionValidation.inputError(details(date: "2024-02-29"), month: "2024-02") == nil)
