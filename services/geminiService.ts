@@ -1,18 +1,16 @@
 
-import type { CategoryName, Subcategories } from '../types';
+import type { Subcategories } from '../types';
 import { decodeParsedTransaction } from '../utils/transactions';
 import { todayKey } from '../utils/dates';
 import { supabase } from './supabaseClient';
 
-export const parseTransactionText = async (text: string, subcategories: Subcategories, userId: string): Promise<{
-    amount: number;
-    category: CategoryName;
-    subcategory: string;
-    note: string;
-} | null> => {
+export const parseTransactionText = async (
+    text: string, subcategories: Subcategories, userId: string,
+): Promise<ReturnType<typeof decodeParsedTransaction> | 'sign-in-required'> => {
     try {
         const { data: { session }, error } = await supabase.auth.getSession();
-        if (error || !session || session.user.id !== userId) return null;
+        if (error) return null;
+        if (!session || session.user.id !== userId) return 'sign-in-required';
         const names = Object.fromEntries(Object.entries(subcategories).map(([category, items]) =>
             [category, items.map(({ name }) => ({ name }))]));
         const response = await fetch('/api/parse-transaction', {
@@ -26,6 +24,7 @@ export const parseTransactionText = async (text: string, subcategories: Subcateg
             body: JSON.stringify({ text, subcategories: names, today: todayKey() })
         });
 
+        if (response.status === 401) return 'sign-in-required';
         if (!response.ok) return null;
 
         const parsedData: unknown = await response.json();

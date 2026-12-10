@@ -1,7 +1,7 @@
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
-import { parseTransactionRequest } from './services/parseTransactionServer';
+import { parseTransactionRequest, RequestBodyTooLargeError } from './services/parseTransactionServer';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
@@ -20,15 +20,17 @@ export default defineConfig(({ mode }) => {
               // Cap the raw request before JSON parsing. The production host caps its own body.
               const chunks: Buffer[] = [];
               let length = 0;
-              for await (const chunk of req) {
+              // Keep the socket open long enough to send the 413 response.
+              for await (const chunk of req.iterator({ destroyOnReturn: false })) {
                 length += chunk.length;
-                if (length <= 1024 * 1024) chunks.push(chunk);
+                if (length > 1024 * 1024) throw new RequestBodyTooLargeError();
+                chunks.push(chunk);
               }
-              if (length > 1024 * 1024) throw new Error('Request body is too large');
               return Buffer.concat(chunks).toString('utf8');
             }, env.GEMINI_API_KEY);
 
             res.statusCode = result.status;
+            if (result.status === 413) res.setHeader('Connection', 'close');
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify(result.body));
           });

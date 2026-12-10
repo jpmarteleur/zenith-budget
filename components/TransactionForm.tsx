@@ -59,6 +59,10 @@ const TransactionForm: React.FC<TransactionFormProps> = ({ addTransaction, addSu
     busyRef.current = true; setBusy('parse'); setError(null);
     try {
       const parsed = await parseTransactionText(text, subcategories, currentUser.id);
+      if (parsed === 'sign-in-required') {
+        setError('Sign in again to use Quick entry, or choose Manual.');
+        return;
+      }
       if (!parsed) { setError('Could not read this transaction. Try rephrasing it or choose Manual.'); return; }
       const existing = subcategories[parsed.category]?.find(sub => sub.name.toLowerCase() === parsed.subcategory.toLowerCase());
       parsedText.current = text;

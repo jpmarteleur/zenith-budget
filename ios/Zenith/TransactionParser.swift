@@ -5,11 +5,12 @@ enum TransactionParser {
     private static let endpoint = URL(string: "https://zenith-budget.vercel.app/api/parse-transaction")!
 
     enum Failure: LocalizedError {
-        case signInRequired, invalidProposal
+        case signInRequired, unavailable, invalidProposal
 
         var errorDescription: String? {
             switch self {
             case .signInRequired: "Could not verify your session. Sign in again or enter the transaction manually."
+            case .unavailable: "Quick entry is unavailable. Try again or enter the transaction manually."
             case .invalidProposal: "Could not read this transaction. Try rephrasing it or enter it manually."
             }
         }
@@ -39,7 +40,8 @@ enum TransactionParser {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw Failure.signInRequired }
-        guard status == 200, let proposal = TransactionValidation.parsedProposal(from: data, today: today) else {
+        guard status == 200 else { throw Failure.unavailable }
+        guard let proposal = TransactionValidation.parsedProposal(from: data, today: today) else {
             throw Failure.invalidProposal
         }
         return proposal

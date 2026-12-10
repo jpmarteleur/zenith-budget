@@ -23,6 +23,8 @@ const errorResponse = (status: number, error: string) => ({ status, body: { erro
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+export class RequestBodyTooLargeError extends Error {}
+
 export async function parseTransactionRequest(
   method: string | undefined,
   authorization: string | undefined,
@@ -48,9 +50,18 @@ export async function parseTransactionRequest(
   let body: unknown;
   try {
     body = await readBody();
-    if (typeof body === 'string') body = JSON.parse(body);
-  } catch {
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      return errorResponse(413, 'Request body exceeds 1 MiB.');
+    }
     return errorResponse(400, 'Expected a JSON request body.');
+  }
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return errorResponse(400, 'Expected a JSON request body.');
+    }
   }
   if (!isRecord(body) || typeof body.text !== 'string' || !body.text.trim()) {
     return errorResponse(400, 'Enter a transaction description.');
