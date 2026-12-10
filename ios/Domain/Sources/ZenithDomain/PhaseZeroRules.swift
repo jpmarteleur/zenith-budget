@@ -173,13 +173,24 @@ public enum TransactionValidation {
               let name = fields.subcategory?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return Parsed(amount: abs(amount), category: category, subcategory: name, note: note)
     }
+
+    public static func parsedProposal(from data: Data, today: String) -> TransactionDetails? {
+        guard let fields = try? JSONDecoder().decode(Fields.self, from: data),
+              let parsed = decodeParsed(fields) else { return nil }
+        return TransactionDetails(
+            date: today, category: parsed.category, subcategory: parsed.subcategory,
+            amount: parsed.amount, note: parsed.note
+        )
+    }
 }
 
 public enum WriteDisposition {
     case rejected, uncertain
 
     public static func classify(code: String?, status: Int) -> Self {
-        guard (400..<600).contains(status), let bytes = code?.utf8, bytes.count == 5,
+        // PostgreSQL can report an unknown transaction or statement outcome with a SQLSTATE.
+        guard code != "08007", code != "40003",
+              (400..<600).contains(status), let bytes = code?.utf8, bytes.count == 5,
               bytes.contains(where: { (48...57).contains($0) }),
               bytes.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else { return .uncertain }
         return .rejected

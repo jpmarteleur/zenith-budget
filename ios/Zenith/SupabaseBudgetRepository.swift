@@ -35,7 +35,8 @@ struct TransactionRow: Decodable, Identifiable, Sendable {
 
 protocol BudgetRepository: Sendable {
     func load(month: String, userID: UUID) async throws -> BudgetMonth?
-    func prepareAddition(_ details: TransactionDetails, createSubcategory: Bool, month: String, userID: UUID) async throws -> PreparedAddition
+    func prepareAddition(_ details: TransactionDetails, newAllocation: Decimal?, month: String, userID: UUID) async throws -> PreparedAddition
+    func saveAllocation(category: BudgetCategory, original: Subcategory, expected: Decimal, excluded: Bool, month: String, userID: UUID) async throws -> Subcategories
     func insert(_ details: TransactionDetails, month: String, userID: UUID) async throws -> TransactionRow
     func update(_ details: TransactionDetails, id: UUID, month: String, userID: UUID) async throws -> TransactionRow
     func delete(id: UUID, month: String, userID: UUID) async throws
@@ -130,7 +131,7 @@ struct SupabaseBudgetRepository: BudgetRepository {
         return budget
     }
 
-    func prepareAddition(_ details: TransactionDetails, createSubcategory: Bool, month: String, userID: UUID) async throws -> PreparedAddition {
+    func prepareAddition(_ details: TransactionDetails, newAllocation: Decimal?, month: String, userID: UUID) async throws -> PreparedAddition {
         let loaded: BudgetRow?
         do {
             loaded = try await loadBudget(month: month, userID: userID)
@@ -143,15 +144,45 @@ struct SupabaseBudgetRepository: BudgetRepository {
         if let name = TransactionValidation.existingSubcategory(for: details, in: budget.subcategories) {
             return PreparedAddition(details: details.withSubcategory(name), subcategories: budget.subcategories, createdSubcategory: false)
         }
-        guard createSubcategory else {
+        guard let newAllocation else {
             throw TransactionWriteFailure(message: "This subcategory is no longer in the plan. Reload activity to see the current options.", requiresReload: true)
         }
 
         let name = details.subcategory.trimmingCharacters(in: .whitespacesAndNewlines)
-        let entry = Subcategory(id: UUID().uuidString.lowercased(), name: name, expected: 0)
+        let entry = Subcategory(id: UUID().uuidString.lowercased(), name: name, expected: newAllocation)
         var plan = budget.subcategories
         plan[details.category].append(entry)
 
+        let saved = try await savePlan(plan, replacing: budget, action: "the new subcategory was saved", month: month, userID: userID)
+        return PreparedAddition(details: details.withSubcategory(name), subcategories: saved, createdSubcategory: true)
+    }
+
+    func saveAllocation(
+        category: BudgetCategory, original: Subcategory, expected: Decimal, excluded: Bool, month: String, userID: UUID
+    ) async throws -> Subcategories {
+        guard expected.isFinite else { throw TransactionWriteFailure(message: "Enter a valid planned amount.") }
+        let loaded: BudgetRow?
+        do {
+            loaded = try await loadBudget(month: month, userID: userID)
+        } catch {
+            throw TransactionWriteFailure(message: "Could not check the current plan. Reload activity and try again.", requiresReload: true)
+        }
+        guard let budget = loaded,
+              let index = budget.subcategories[category].firstIndex(where: { $0.id == original.id }),
+              budget.subcategories[category][index] == original else {
+            throw TransactionWriteFailure(message: "This allocation changed or is unavailable. Reload activity and check the current plan.", requiresReload: true)
+        }
+
+        var plan = budget.subcategories
+        plan[category][index] = Subcategory(
+            id: original.id, name: original.name, expected: expected, excludeFromBudget: excluded
+        )
+        return try await savePlan(plan, replacing: budget, action: "the allocation was saved", month: month, userID: userID)
+    }
+
+    private func savePlan(
+        _ plan: Subcategories, replacing budget: BudgetRow, action: String, month: String, userID: UUID
+    ) async throws -> Subcategories {
         // Only replace the plan if it still matches what we read. This also protects
         // fields the typed plan does not recognize from being overwritten.
         let previousPlan = String(decoding: try JSONEncoder().encode(budget.subcategories), as: UTF8.self)
@@ -162,15 +193,14 @@ struct SupabaseBudgetRepository: BudgetRepository {
             .eq("month", value: month)
             .eq("subcategories", value: previousPlan)
             .select("id,subcategories")
-        let rows: [BudgetRow] = try await write(query, action: "the new subcategory was saved", userID: userID)
+        let rows: [BudgetRow] = try await write(query, action: action, userID: userID)
         guard !rows.isEmpty else {
-            throw TransactionWriteFailure(message: "The plan changed or is unavailable. Reload activity before adding the subcategory.", requiresReload: true)
+            throw TransactionWriteFailure(message: "The plan changed or is unavailable. Reload activity and check the current plan.", requiresReload: true)
         }
-        guard rows.count == 1, let saved = rows.first, saved.id == budget.id,
-              saved.subcategories[details.category].contains(entry) else {
-            throw uncertain("the new subcategory was saved")
+        guard rows.count == 1, let saved = rows.first, saved.id == budget.id, saved.subcategories == plan else {
+            throw uncertain(action)
         }
-        return PreparedAddition(details: details.withSubcategory(name), subcategories: saved.subcategories, createdSubcategory: true)
+        return saved.subcategories
     }
 
     func insert(_ details: TransactionDetails, month: String, userID: UUID) async throws -> TransactionRow {

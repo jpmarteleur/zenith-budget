@@ -1,6 +1,8 @@
 # Zenith para iPhone
 
-SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. El proyecto y sus dependencias fijadas se compilaron con Xcode 27.2. En el mes local podés agregar, editar y borrar transacciones en un presupuesto existente. La app guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. El mes local permite agregar, editar y borrar transacciones y editar asignaciones existentes. La app guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+
+La carga rápida llama a `https://zenith-budget.vercel.app/api/parse-transaction` con la sesión de Supabase y la fecha local. El servidor debe tener `GEMINI_API_KEY` configurada. La propuesta aparece en una pantalla editable y se guarda al pulsar **Save**.
 
 ## Verificación local
 
@@ -20,3 +22,12 @@ Los tests de dominio usan los 15 fixtures de Fase 0 y casos de transacciones man
 3. Pedí el enlace con el email de tu cuenta web y abrilo en el mismo iPhone. Zenith debe mostrar el mes actual de tu zona horaria.
 4. Compará `Remaining to allocate`, `Remaining to spend` y los importes de las seis categorías con la web en el mismo mes y con USD como formato.
 5. Cerrá Zenith desde el selector de apps y volvé a abrirla. El mes debe cargar con la sesión existente.
+
+### Carga rápida y asignaciones
+
+En un presupuesto de prueba compartido con la web:
+
+1. En **Add transaction**, escribí `prueba 0.01` y tocá **Review**. Verificá que la web todavía no muestre la transacción. Elegí una subcategoría existente, confirmá el importe y la nota, tocá **Save** y recargá la web. Debe aparecer una sola vez.
+2. Anotá el importe de una asignación incluida en **Expenses**. En iOS, expandí la categoría, tocá la asignación y aumentala $0.01. **Remaining to allocate** debe bajar $0.01 en la app y en la web al recargar.
+3. Hacé un POST a `/api/parse-transaction` sin el encabezado `Authorization`. Debe responder HTTP 401.
+4. Borrá la transacción de prueba y restaurá el importe original de la asignación. Recargá la web para verificar que ambos cambios se revirtieron.

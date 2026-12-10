@@ -3,7 +3,7 @@ import React from 'react';
 const steps = [
   { title: 'Set up your month', text: 'Open the month dropdown on Budget and choose Create new month at the top. Copy a previous plan, keep its subcategories with planned amounts reset to zero, or start from scratch. Copying brings over the plan, never its transaction history, and cannot overwrite an existing month.' },
   { title: 'Give your income a job', text: 'Expand a category on Budget. Add income sources and subcategories, then use Edit beside an existing subcategory to change its planned amount. Income, Expenses, Bills, Savings, Investments, and Debts each have their own place. Aim for zero left to allocate.' },
-  { title: 'Record everyday activity', text: 'Use Add transaction, then Quick entry for AI suggestions or Manual to enter the details yourself. Review the category, subcategory, amount, date, and note before saving. Transaction dates stay within the selected budget month.' },
+  { title: 'Record everyday activity', text: 'Use Add transaction to enter the details manually. Signed-in users can also use Quick entry for AI suggestions. Review the category, subcategory, amount, date, and note before saving. Transaction dates stay within the selected budget month.' },
   { title: 'Track and adjust', text: 'Compare recorded activity with your plan on Budget. Expand categories for the details and use Edit to adjust allocations. Transaction history sits below the categories, where you can edit or delete entries.' },
 ];
 

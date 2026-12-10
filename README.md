@@ -34,6 +34,8 @@ Open the month dropdown and choose **Create new month** at the top to copy anoth
 
 Follow the link https://zenith-budget.vercel.app/
 
+Quick entry requires a signed-in Supabase session. The server verifies the access token before calling Gemini. Set `GEMINI_API_KEY` in the server environment for production or in `.env.local` for Vite development. Guests can enter transactions manually.
+
 If you encounter any bugs or have feature suggestions, please open an issue or submit a pull request. Contributions and feedback are always welcome!
 
 ---
