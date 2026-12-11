@@ -1,15 +1,17 @@
 import Foundation
 
 // Pure rules from the Phase 0 contract.
-enum MonthPlan {
-    enum Mode { case copy, blank, scratch }
+public enum MonthPlan {
+    public enum Mode: String, CaseIterable, Sendable { case copy, blank, scratch }
 
-    static func subcategories(for mode: Mode, source: Subcategories) -> Subcategories {
+    public static func subcategories(for mode: Mode, source: Subcategories) -> Subcategories {
         switch mode {
         case .copy:
             return source
         case .scratch:
-            return Subcategories()
+            var result = Subcategories()
+            for category in BudgetCategory.allCases { result[category] = [] }
+            return result
         case .blank:
             var result = Subcategories()
             for category in BudgetCategory.allCases {
@@ -22,14 +24,39 @@ enum MonthPlan {
     }
 }
 
-enum RecurringEngine {
-    struct Item: Decodable {
-        let ruleID: String
-        let category: BudgetCategory
-        var subcategory: String
-        let amount: Decimal
-        let note: String
-        let dayOfMonth: Int
+public enum RecurringEngine {
+    public struct Item: Decodable, Identifiable, Sendable {
+        public let ruleID: String
+        public let category: BudgetCategory
+        public fileprivate(set) var subcategory: String
+        public let amount: Decimal
+        public let note: String
+        public let dayOfMonth: Int
+        public var id: String { ruleID }
+
+        public init(ruleID: String, category: BudgetCategory, subcategory: String, amount: Decimal, note: String, dayOfMonth: Int) {
+            self.ruleID = ruleID
+            self.category = category
+            self.subcategory = subcategory
+            self.amount = amount
+            self.note = note
+            self.dayOfMonth = dayOfMonth
+        }
+
+        public func withAmount(_ amount: Decimal) -> Self {
+            Self(ruleID: ruleID, category: category, subcategory: subcategory, amount: amount, note: note, dayOfMonth: dayOfMonth)
+        }
+
+        public func date(in month: String) -> String { MonthMath.monthDayToDate(month, day: Double(dayOfMonth)) }
+
+        public func transaction(in month: String) -> TransactionDetails {
+            TransactionDetails(date: date(in: month), category: category, subcategory: subcategory, amount: amount, note: note)
+        }
+
+        public var isValid: Bool {
+            UUID(uuidString: ruleID) != nil && !subcategory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (1...31).contains(dayOfMonth) && amount.isFinite && amount >= 0
+        }
 
         enum CodingKeys: String, CodingKey {
             case ruleID = "rule_id"
@@ -48,17 +75,17 @@ enum RecurringEngine {
         }
     }
 
-    struct Backfill {
-        let subcategories: Subcategories
-        let items: [Item]
-        let created: Bool
+    public struct Backfill {
+        public let subcategories: Subcategories
+        public let items: [Item]
+        public let created: Bool
     }
 
     struct DuplicateSelection: LocalizedError {
         var errorDescription: String? { "Select each recurring rule only once." }
     }
 
-    static func backfill(subcategories: Subcategories, items: [Item], makeID: () -> String = { UUID().uuidString }) -> Backfill {
+    public static func backfill(subcategories: Subcategories, items: [Item], makeID: () -> String = { UUID().uuidString.lowercased() }) -> Backfill {
         var updated = subcategories
         var created = false
         let resolved = items.map { item in
@@ -76,7 +103,7 @@ enum RecurringEngine {
         return Backfill(subcategories: updated, items: resolved, created: created)
     }
 
-    static func pendingRuleIDs(_ selected: [String], applied: Set<String>) throws -> [String] {
+    public static func pendingRuleIDs(_ selected: [String], applied: Set<String>) throws -> [String] {
         guard Set(selected).count == selected.count, !selected.contains("") else { throw DuplicateSelection() }
         return selected.filter { !applied.contains($0) }
     }
@@ -90,9 +117,30 @@ enum RecurringEngine {
         }.map(\.id)
     }
 
-    static func watermarkAfterSuccess(month: String, today: String, previous: Int) -> Int {
+    public static func dueItems(_ active: [Item], month: String, today: String, watermark: Int, applied: Set<String>) -> [Item] {
+        let schedules = active.map { Schedule(id: $0.ruleID, dayOfMonth: $0.dayOfMonth) }
+        let due = Set(dueRuleIDs(schedules, month: month, today: today, watermark: watermark, applied: applied))
+        return active.filter { due.contains($0.ruleID) }
+    }
+
+    public static func watermarkAfterSuccess(month: String, today: String, previous: Int) -> Int {
         guard MonthMath.contains(date: today, in: month), let day = Int(today.suffix(2)) else { return previous }
         return max(previous, day)
+    }
+
+    public struct UniqueConflict: Error {
+        public init() {}
+    }
+
+    public static func insertOnce<Row: Sendable>(
+        insert: () async throws -> Row, findExisting: () async throws -> Row?
+    ) async throws -> Row {
+        do {
+            return try await insert()
+        } catch let conflict as UniqueConflict {
+            if let existing = try await findExisting() { return existing }
+            throw conflict
+        }
     }
 }
 

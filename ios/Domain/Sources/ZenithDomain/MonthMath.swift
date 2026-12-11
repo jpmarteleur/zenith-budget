@@ -31,6 +31,11 @@ public enum MonthMath {
         return available.max()
     }
 
+    public static func nextMonth(after key: String) -> String {
+        guard let (year, month) = monthComponents(key), key != "9999-12" else { return key }
+        return month == 12 ? String(format: "%04d-01", year + 1) : String(format: "%04d-%02d", year, month + 1)
+    }
+
     public static func contains(date: String, in month: String) -> Bool {
         guard monthComponents(month) != nil, date.utf8.count == 10, date.hasPrefix("\(month)-") else { return false }
         let day = date.utf8.suffix(2)

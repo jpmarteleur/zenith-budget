@@ -84,6 +84,12 @@ struct PhaseZeroTests {
         #expect(MonthPlan.subcategories(for: .copy, source: test.inputs.sourceSubcategories) == test.expected.copy)
         #expect(MonthPlan.subcategories(for: .blank, source: test.inputs.sourceSubcategories) == test.expected.blank)
         #expect(MonthPlan.subcategories(for: .scratch, source: test.inputs.sourceSubcategories) == test.expected.scratch)
+
+        let plan = MonthPlan.subcategories(for: .copy, source: test.inputs.sourceSubcategories)
+        let totals = BudgetCalculator.calculate(subcategories: plan, transactions: [])
+        #expect(totals.remainingToBudget == 4_500)
+        #expect(totals.remainingToSpend == 0)
+        #expect(totals.categories.allSatisfy { $0.actual == 0 })
     }
 
     @Test func F8_recurringSubcategoryBackfill() throws {
