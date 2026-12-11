@@ -67,7 +67,7 @@ It becomes accurate once `@types/react` is added and one small type fix is made 
 
 ## Definition of done
 
-1. Add or update a Swift test in `ios/Domain/Tests/ZenithDomainTests/` that fails before the change and passes after it, following "What makes a good test here" below.
+1. For behavior that can be tested in `ios/Domain`, add or update a Swift test in `ios/Domain/Tests/ZenithDomainTests/` that fails before the change and passes after it, following "What makes a good test here" below. For app-only behavior that cannot be tested in `ios/Domain`, until the `Zenith` scheme has a test target, verify it manually on a device and report in the PR why a Domain test does not apply, the device and OS version, the steps, expected and actual results, and anything left unverified.
 2. `swift test --package-path ios/Domain` passes, and the app builds with the `xcodebuild ... build` command above (on a Mac).
 3. Paste the commands you ran and their output into the PR description, and say what is still unverified (for example, behavior checked only on a phone).
 4. Do not weaken tests: do not delete, skip, or loosen assertions, and do not edit fixtures to make a failing test pass.
