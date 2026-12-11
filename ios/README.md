@@ -1,6 +1,8 @@
 # Zenith para iPhone
 
-SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. El mes local permite agregar, editar y borrar transacciones y editar asignaciones existentes. La app guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. La app permite elegir o crear un mes, agregar, editar y borrar transacciones, y editar asignaciones existentes. Guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+
+La creación de meses ofrece copiar un plan, resetear las asignaciones a cero o empezar desde cero. Los recurrentes vencidos se pueden revisar con un importe para ese mes. La aplicación automática se ejecuta en el mes local actual mientras la app está abierta. Supabase debe tener `UNIQUE (user_id, month)` en `budgets` y el índice único parcial `transactions_recurring_unique_idx` en `(user_id, month, recurring_id)` para filas con `recurring_id`.
 
 La carga rápida llama a `https://zenith-budget.vercel.app/api/parse-transaction` con la sesión de Supabase y la fecha local. El servidor debe tener `GEMINI_API_KEY` configurada. La propuesta aparece en una pantalla editable y se guarda al pulsar **Save**.
 
@@ -13,7 +15,7 @@ xcodebuild -project ios/Zenith.xcodeproj -scheme Zenith -destination 'platform=i
 swift test --package-path ios/Domain
 ```
 
-Los tests de dominio usan los 15 fixtures de Fase 0 y casos de transacciones manuales derivados de la web. La copia del fixture en el repo corrige el tercer resultado de F14 a `1450`, el saldo que conserva una asignación excluida según la spec y el código web.
+Los tests de dominio usan los 15 fixtures de Fase 0 y cubren transacciones manuales, totales del mes copiado y reintentos de recurrentes. La copia del fixture en el repo corrige el tercer resultado de F14 a `1450`, el saldo que conserva una asignación excluida según la spec y el código web.
 
 ## Probar en iPhone
 

@@ -5,15 +5,12 @@ struct BudgetScreen: View {
     let userID: UUID
     let repository: any BudgetRepository
     let session: SessionModel
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var month = MonthMath.currentMonthKey()
     @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
-            MonthContent(month: month, userID: userID, repository: repository, session: session)
-                .id(month)
-                .navigationTitle(monthTitle)
+            MonthContent(userID: userID, repository: repository, session: session)
+                .id(userID)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
@@ -27,27 +24,22 @@ struct BudgetScreen: View {
                     Button("Sign out", role: .destructive) { Task { await session.signOut() } }
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { month = MonthMath.currentMonthKey() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            month = MonthMath.currentMonthKey()
-        }
-    }
-
-    private var monthTitle: String {
-        let parts = month.split(separator: "-")
-        let names = DateFormatter().standaloneMonthSymbols ?? []
-        guard parts.count == 2, let index = Int(parts[1]), names.indices.contains(index - 1) else { return month }
-        return "\(names[index - 1]) \(parts[0])"
     }
 }
 
 private struct MonthContent: View {
-    let month: String
     let userID: UUID
     let repository: any BudgetRepository
     let session: SessionModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var today = MonthMath.todayKey()
+    @State private var month = MonthMath.currentMonthKey()
+    @State private var months: [String]?
+    @State private var rules: [RecurringEngine.Item]?
+    @State private var recoveryMonth: String?
+    @State private var autoAttempt: [String] = []
+    @State private var blockedAutoDay: String?
+    @State private var monthNotice: String?
     @State private var state = LoadState.loading
     @State private var isFetching = false
     @State private var gate = ActivityWriteGate()
@@ -62,11 +54,15 @@ private struct MonthContent: View {
     private enum MonthEditor: Identifiable {
         case transaction(TransactionEditorMode)
         case allocation(BudgetCategory, Subcategory)
+        case create
+        case recurring
 
         var id: String {
             switch self {
             case .transaction(let mode): mode.original?.id.uuidString ?? "new-transaction"
             case .allocation(let category, let item): "\(category.rawValue):\(item.id)"
+            case .create: "create-month"
+            case .recurring: "apply-recurring"
             }
         }
     }
@@ -77,64 +73,139 @@ private struct MonthContent: View {
             case .loading:
                 ProgressView("Loading budget…")
             case .absent:
-                status("No budget for this month", icon: "calendar", detail: "Create the month in Zenith on the web to see it here.")
+                status("No budget for this month", icon: "calendar", detail: activityMessage ?? "Create a budget to start planning this month.")
             case .failed:
-                status("Couldn’t load your budget", icon: "exclamationmark.circle", detail: "Check your connection and try again.")
+                status("Couldn’t load your budget", icon: "exclamationmark.circle", detail: activityMessage ?? "Check your connection and try again.")
             case .loaded(let budget):
-                monthList(budget).refreshable { if editor == nil { await load() } }
+                monthList(budget).refreshable { if editor == nil { await load(allowAuto: true) } }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
-        .task { await load() }
+        .navigationTitle(budgetMonthLabel(month))
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { monthMenu }
+        }
+        .task { await load(allowAuto: true) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, editor == nil { Task { await load(allowAuto: true) } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            today = MonthMath.todayKey()
+            if editor == nil { Task { await load(allowAuto: true) } }
+        }
         .sheet(item: $editor, onDismiss: clearFormError) { editor in
-            if case .loaded(let budget) = state {
-                switch editor {
-                case .transaction(let mode):
-                    TransactionEditor(
-                        mode: mode, month: month, subcategories: budget.subcategories,
-                        isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
-                        message: activityMessage,
-                        parse: { text in
-                            try await session.parseTransaction(text, subcategories: budget.subcategories, userID: userID)
-                        },
-                        save: { details, newAllocation in await save(details, newAllocation: newAllocation, mode: mode) },
-                        delete: { transaction in await delete(transaction) },
-                        reload: { await load() }
-                    )
-                case .allocation(let category, let item):
-                    AllocationEditor(
-                        category: category, item: item, balance: budget.totals.remainingToBudget,
-                        isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
-                        message: activityMessage,
-                        save: { expected, excluded in
-                            await saveAllocation(category: category, item: item, expected: expected, excluded: excluded)
-                        },
-                        reload: { await load() }
-                    )
-                }
+            switch editor {
+            case .create:
+                NewMonthEditor(initialMonth: initialNewMonth, months: months ?? [], rules: rules ?? [], today: today,
+                    isWriting: gate.isWriting || isFetching, requiresReload: gate.requiresReload, message: activityMessage,
+                    create: createMonth, reload: { await load() })
+            default:
+                if case .loaded(let budget) = state { budgetEditor(editor, budget: budget) }
             }
         }
     }
 
-    private func load() async {
+    @ViewBuilder
+    private func budgetEditor(_ editor: MonthEditor, budget: BudgetMonth) -> some View {
+        switch editor {
+        case .transaction(let mode):
+            TransactionEditor(
+                mode: mode, month: month, subcategories: budget.subcategories,
+                isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
+                message: activityMessage,
+                parse: { text in
+                    try await session.parseTransaction(text, subcategories: budget.subcategories, userID: userID)
+                },
+                save: { details, newAllocation in await save(details, newAllocation: newAllocation, mode: mode) },
+                delete: { transaction in await delete(transaction) },
+                reload: { await load() }
+            )
+        case .allocation(let category, let item):
+            AllocationEditor(
+                category: category, item: item, balance: budget.totals.remainingToBudget,
+                isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
+                message: activityMessage,
+                save: { expected, excluded in
+                    await saveAllocation(category: category, item: item, expected: expected, excluded: excluded)
+                },
+                reload: { await load() }
+            )
+        case .recurring:
+            RecurringEditor(month: month, rules: rules ?? [], applied: budget.appliedRuleIDs, today: today,
+                isWriting: gate.isWriting || isFetching, requiresReload: gate.requiresReload, message: activityMessage,
+                apply: { await applyRecurring($0) }, reload: { await load() })
+        case .create:
+            EmptyView()
+        }
+    }
+
+    private var initialNewMonth: String {
+        if case .absent = state { return month }
+        return months?.first.map { MonthMath.nextMonth(after: $0) } ?? month
+    }
+
+    private var monthMenu: some View {
+        Menu {
+            Button("Create month", systemImage: "plus") { editor = .create }
+                .disabled(months == nil || rules == nil)
+            if months == nil || rules == nil {
+                Button("Reload months and rules", systemImage: "arrow.clockwise") { Task { await load() } }
+            }
+            let keys = Set((months ?? []) + [MonthMath.currentMonthKey()]).sorted(by: >)
+            ForEach(keys, id: \.self) { key in
+                Button {
+                    guard key != month else { return }
+                    month = key
+                    monthNotice = nil
+                    state = .loading
+                    Task { await load(allowAuto: true) }
+                } label: {
+                    if key == month { Label(budgetMonthLabel(key), systemImage: "checkmark") }
+                    else { Text(budgetMonthLabel(key)) }
+                }
+            }
+        } label: {
+            Label("Budget months", systemImage: "calendar").labelStyle(.iconOnly)
+        }
+        .disabled(!canWrite)
+    }
+
+    private func load(allowAuto: Bool = false) async {
         guard !isFetching, !gate.isWriting else { return }
         isFetching = true
         reloadFailed = false
-        defer { isFetching = false }
+        today = MonthMath.todayKey()
+        let verifying = gate.requiresReload
+        let target = recoveryMonth ?? month
+        async let fetchedMonths = try? repository.months(userID: userID)
+        async let fetchedRules = try? repository.recurringRules(userID: userID)
         do {
-            let budget = try await repository.load(month: month, userID: userID)
+            let budget = try await repository.load(month: target, userID: userID)
+            let catalog = await (fetchedMonths, fetchedRules)
             try Task.checkCancellation()
-            if gate.requiresReload { editor = nil }
+            months = catalog.0
+            rules = catalog.1
+            if target == month || budget != nil {
+                month = target
+                state = budget.map(LoadState.loaded) ?? .absent
+            }
+            if verifying, editor?.id != MonthEditor.create.id || budget != nil { editor = nil }
+            recoveryMonth = nil
             gate.didReload()
             writeMessage = nil
-            state = budget.map(LoadState.loaded) ?? .absent
         } catch is CancellationError {
-            return
         } catch {
-            guard !Task.isCancelled else { return }
-            if case .loaded = state { reloadFailed = true } else { state = .failed }
+            if !Task.isCancelled {
+                reloadFailed = true
+                switch state {
+                case .loaded: break
+                default: if !verifying { state = .failed }
+                }
+            }
         }
+        isFetching = false
+        if allowAuto, !verifying, !reloadFailed, !Task.isCancelled, editor == nil { await applyDueAutomatically() }
     }
 
     private var activityMessage: String? {
@@ -149,6 +220,91 @@ private struct MonthContent: View {
 
     private func clearFormError() {
         if !gate.requiresReload { writeMessage = nil }
+    }
+
+    private func createMonth(_ target: String, mode: MonthPlan.Mode, source: String?, items: [RecurringEngine.Item]) async {
+        guard canWrite, gate.begin() else { return }
+        writeMessage = nil
+        do {
+            let budget = try await repository.createMonth(target, mode: mode, source: source, items: items, userID: userID)
+            months = Set((months ?? []) + [target]).sorted(by: >)
+            month = target
+            state = .loaded(budget)
+            if !items.isEmpty {
+                do {
+                    state = .loaded(try await repository.applyRecurring(items, month: target, userID: userID))
+                } catch {
+                    editor = nil
+                    recoverRecurringWrite(month: target, message: "Your month was created. Reload to see which recurring transactions were added.")
+                    return
+                }
+            }
+            gate.finish()
+            editor = nil
+            await applyDueAutomatically(advanceOnly: true)
+        } catch {
+            if target == MonthMath.currentMonthKey() { blockedAutoDay = MonthMath.todayKey() }
+            if (error as? TransactionWriteFailure)?.requiresReload != false { recoveryMonth = target }
+            reportWriteFailure(error)
+        }
+    }
+
+    private func applyRecurring(_ items: [RecurringEngine.Item]) async {
+        guard canWrite, gate.begin() else { return }
+        writeMessage = nil
+        do {
+            state = .loaded(try await repository.applyRecurring(items, month: month, userID: userID))
+            gate.finish()
+            editor = nil
+            await applyDueAutomatically(advanceOnly: true)
+        } catch {
+            recoverRecurringWrite(month: month, message: "Reload to see which recurring transactions were added before trying again.")
+        }
+    }
+
+    private func recoverRecurringWrite(month target: String, message: String) {
+        if target == MonthMath.currentMonthKey() { blockedAutoDay = MonthMath.todayKey() }
+        recoveryMonth = target
+        reportWriteFailure(TransactionWriteFailure(message: message, requiresReload: true))
+    }
+
+    private func applyDueAutomatically(advanceOnly: Bool = false) async {
+        let current = String(today.prefix(7))
+        guard let rules, !rules.isEmpty, months?.contains(current) == true, blockedAutoDay != today,
+              !advanceOnly || month == current,
+              canWrite, gate.begin() else { return }
+        let day = today
+        monthNotice = nil
+        defer { if gate.isWriting { gate.finish() } }
+        do {
+            let budget: BudgetMonth
+            if current == month, case .loaded(let loaded) = state {
+                budget = loaded
+            } else {
+                guard let loaded = try await repository.load(month: current, userID: userID) else { return }
+                budget = loaded
+            }
+            guard MonthMath.todayKey() == day else { return }
+            let key = "zenith-recurring-watermark:\(userID.uuidString):\(current)"
+            let previous = UserDefaults.standard.integer(forKey: key)
+            let due = RecurringEngine.dueItems(rules, month: current, today: day, watermark: previous, applied: budget.appliedRuleIDs)
+            if !due.isEmpty {
+                guard !advanceOnly else { return }
+                let attempt = [day] + due.map(\.ruleID).sorted()
+                guard autoAttempt != attempt else { return }
+                autoAttempt = attempt
+                do {
+                    let saved = try await repository.applyRecurring(due, month: current, userID: userID)
+                    if current == month { state = .loaded(saved) }
+                } catch {
+                    recoverRecurringWrite(month: current, message: "Reload this month to verify automatic recurring transactions.")
+                    return
+                }
+            }
+            UserDefaults.standard.set(RecurringEngine.watermarkAfterSuccess(month: current, today: day, previous: previous), forKey: key)
+        } catch {
+            monthNotice = "Could not check this month’s recurring transactions. Refresh to try again."
+        }
     }
 
     private func save(_ details: TransactionDetails, newAllocation: Decimal?, mode: TransactionEditorMode) async -> String? {
@@ -223,17 +379,22 @@ private struct MonthContent: View {
         } description: {
             Text(detail)
         } actions: {
+            if case .absent = state, canWrite, months != nil, rules != nil {
+                Button("Create month") { editor = .create }
+                    .buttonStyle(.borderedProminent)
+            }
             Button("Refresh") {
-                state = .loading
-                Task { await load() }
+                Task { await load(allowAuto: true) }
             }
             .buttonStyle(.bordered)
+            .disabled(isFetching || gate.isWriting)
         }
     }
 
     private func monthList(_ budget: BudgetMonth) -> some View {
         let totals = budget.totals
         return List {
+            if let monthNotice { Section { Text(monthNotice).foregroundStyle(.secondary) } }
             if let activityMessage, gate.requiresReload || reloadFailed {
                 Section {
                     Label(activityMessage, systemImage: "exclamationmark.circle")
@@ -262,6 +423,13 @@ private struct MonthContent: View {
                     Label(budget.transactions.isEmpty ? "Add first transaction" : "Add transaction", systemImage: "plus.circle.fill")
                 }
                 .disabled(!canWrite)
+                if let rules, !rules.isEmpty {
+                    Button("Recurring", systemImage: "repeat") { editor = .recurring }
+                        .disabled(!canWrite)
+                } else if rules == nil {
+                    Button("Reload recurring rules", systemImage: "arrow.clockwise") { Task { await load() } }
+                        .disabled(!canWrite)
+                }
                 if budget.transactions.isEmpty {
                     Text("No transactions this month.").foregroundStyle(.secondary)
                 } else {
