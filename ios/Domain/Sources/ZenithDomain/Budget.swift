@@ -187,3 +187,25 @@ public enum BudgetCalculator {
         return rounded
     }
 }
+
+extension BudgetCalculator {
+    /// One remaining-to-spend value per local day. Include later recorded entries
+    /// so the final point agrees with the full month's balance.
+    public static func dailyBalances(month: String, today: String, subcategories: Subcategories,
+                                     transactions: [TransactionDetails]) -> [Decimal] {
+        guard !transactions.isEmpty, transactions.allSatisfy({ MonthMath.contains(date: $0.date, in: month) }) else {
+            return []
+        }
+        let byDate = Dictionary(grouping: transactions, by: \.date)
+        let last = min(MonthMath.monthDayToDate(month, day: 31), max(today, byDate.keys.max() ?? today))
+        guard let count = Int(last.suffix(2)), count > 0 else { return [] }
+        var balance = Decimal.zero
+        return (1...count).map { day in
+            let date = MonthMath.monthDayToDate(month, day: Double(day))
+            if let entries = byDate[date] {
+                balance += calculate(subcategories: subcategories, transactions: entries).remainingToSpend
+            }
+            return balance
+        }
+    }
+}

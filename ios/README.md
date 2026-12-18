@@ -1,6 +1,8 @@
 # Zenith para iPhone
 
-SwiftUI, iOS 17 o superior, Swift 6 y `supabase-swift` 2.55.8. La app permite elegir o crear un mes, agregar, editar y borrar transacciones, y editar asignaciones existentes. Guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
+La [guía de diseño de Zenith](DESIGN.md) reúne las referencias visuales, las reglas de navegación y los componentes SwiftUI compartidos.
+
+SwiftUI, iOS 26 o superior, Swift 6 y `supabase-swift` 2.55.8. La app permite elegir o crear un mes, agregar, editar y borrar transacciones, y editar asignaciones existentes. Guarda la sesión en Keychain y muestra los importes en USD con el valor almacenado.
 
 La creación de meses ofrece copiar un plan, resetear las asignaciones a cero o empezar desde cero. Los recurrentes vencidos se pueden revisar con un importe para ese mes. La aplicación automática se ejecuta en el mes local actual mientras la app está abierta. Supabase debe tener `UNIQUE (user_id, month)` en `budgets` y el índice único parcial `transactions_recurring_unique_idx` en `(user_id, month, recurring_id)` para filas con `recurring_id`.
 
@@ -24,6 +26,19 @@ Los tests de dominio usan los 15 fixtures de Fase 0 y cubren transacciones manua
 3. Pedí el enlace con el email de tu cuenta web y abrilo en el mismo iPhone. Zenith debe mostrar el mes actual de tu zona horaria.
 4. Compará `Remaining to allocate`, `Remaining to spend` y los importes de las seis categorías con la web en el mismo mes y con USD como formato.
 5. Cerrá Zenith desde el selector de apps y volvé a abrirla. El mes debe cargar con la sesión existente.
+
+### Navegación y diseño en el iPhone
+
+1. Elegí un mes con datos desde el menú del mes en el encabezado. Alterná entre **Overview**, **Activity** y **Budget**. El mes debe mantenerse y los dos saldos deben coincidir entre Overview y Budget, aunque cambie el orden.
+2. Desde cada pestaña, tocá **+** a la derecha de la barra y después **Cancel**. Debés volver a la misma pestaña sin crear movimientos ni seleccionar **+**. En iOS 27, anotá si **+** se ve relleno (menta o blanco) y si se deforma al mantenerlo pulsado y arrastrarlo; en iOS 26 es de vidrio. Probá el alcance del botón con una sola mano.
+3. En **Overview**, abrí **Recurring** si hay reglas. En **Activity**, tocá una transacción. En **Budget**, abrí una categoría y tocá una asignación. Volvé y probá también **List** y **Tiles**. Cerrá cada editor sin guardar.
+4. Abrí **Create month** desde el menú del mes y cancelá. En **Overview → …**, verificá que **Sign out** pida confirmación y cancelá.
+5. Aumentá el tamaño de texto. Verificá que los importes, incluidos los negativos, se lean completos. Un mes vacío debe ofrecer la primera carga y una falla de conexión debe ofrecer reintentar.
+6. En **Overview**, tocá distintas fechas del gráfico. **Net through** debe reflejar el saldo acumulado hasta ese día. Tocá **Latest** y verificá que el importe vuelva a coincidir con **Remaining to spend** en **Budget**.
+7. En **Activity → Calendar**, elegí un día y tocá **+**. Verificá que **Quick** y **Manual** abran con esa fecha y que el campo rápido esté vacío y con el teclado abierto. Escribí un gasto y tocá **Review**: **Manual** debe mostrarlo completo sin cambiar la altura de la hoja. Volvé a **Quick** y el texto debe seguir igual. Cancelá y abrí un movimiento existente para comprobar su fecha original.
+8. Alterná las pestañas con movimiento normal y con **Reducir movimiento** activado. El botón **+** debe permanecer fijo al final de la barra. Con VoiceOver, la barra debe anunciar las tres pestañas y **Add transaction**.
+9. Mantené pulsada la pestaña activa y deslizá hasta otra. Probá la respuesta háptica al cambiar de pestaña (tocando y deslizando), al alternar **Quick** y **Manual** y al tocar **+**. Expandí la hoja desde su tirador. En **Activity → List**, combiná una búsqueda con una categoría y borrá los filtros.
+10. En **Manual**, el importe no tiene **+/−**: cargá un gasto positivo y debe restar según la categoría. Si tenés un movimiento con importe negativo, abrilo: debe mostrar el signo y mantenerlo al guardar sin cambios. Cerrá la app con **Manual** elegido: al volver a tocar **+**, debe abrir en **Manual**.
 
 ### Carga rápida y asignaciones
 
