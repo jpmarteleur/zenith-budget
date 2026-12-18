@@ -84,10 +84,6 @@ struct BudgetScreen: View {
         }
         .preferredColorScheme(.dark)
         .tint(ZenithStyle.accent)
-        .alert("Sign out of Zenith on this iPhone?", isPresented: $confirmSignOut) {
-            Button("Cancel", role: .cancel) {}
-            Button("Sign out", role: .destructive) { Task { await session.signOut() } }
-        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active, editor == nil { Task { await load(allowAuto: true) } }
         }
@@ -180,14 +176,25 @@ struct BudgetScreen: View {
             if tab == .overview {
                 Spacer(minLength: 0)
                 Menu {
-                    Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                        confirmSignOut = true
+                    Section(session.email ?? "Signed in") {
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                            confirmSignOut = true
+                        }
+                        .disabled(session.signingOut)
                     }
-                    .disabled(session.signingOut)
                 } label: {
-                    Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44)
+                    Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(ZenithStyle.accent)
+                        .frame(width: 44, height: 44)
                 }
+                .tint(.red)
                 .accessibilityLabel("Account")
+                // Attached to the account button so iOS presents it from there.
+                .confirmationDialog("Sign out of Zenith on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("You'll need to sign in again to see your budget.")
+                }
             }
         }
         .padding(.horizontal, ZenithStyle.pageInset)
@@ -216,7 +223,7 @@ struct BudgetScreen: View {
             }
         } label: {
             HStack(spacing: ZenithStyle.compact) {
-                Text(budgetMonthLabel(month))
+                monthTitle(prominent: prominent)
                     .font(prominent ? .title2.weight(.semibold) : .subheadline.weight(.medium))
                     .multilineTextAlignment(prominent ? .leading : .trailing)
                     .minimumScaleFactor(0.8)
@@ -228,6 +235,17 @@ struct BudgetScreen: View {
             .frame(minHeight: 44)
         }
         .disabled(!canWrite)
+    }
+
+    /// Overview shows the month in full weight and the year lighter, as in the Daily study.
+    private func monthTitle(prominent: Bool) -> Text {
+        let label = budgetMonthLabel(month)
+        var title = AttributedString(label)
+        if prominent, let space = title.characters.lastIndex(of: " ") {
+            title[space...].foregroundColor = ZenithStyle.secondary
+            title[space...].font = .title2.weight(.regular)
+        }
+        return Text(title)
     }
 
     private func load(allowAuto: Bool = false) async {
@@ -502,11 +520,12 @@ struct BudgetScreen: View {
                 .listRowInsets(ZenithStyle.rowInsets(top: 8, bottom: 8))
                 .listRowSeparator(.hidden)
         case .activity:
-            Picker("Activity view", selection: $calendarVisible) {
-                Text("List").tag(false)
-                Text("Calendar").tag(true)
-            }
-            .pickerStyle(.segmented)
+            SegmentSwitch(selection: $calendarVisible, segments: [
+                .init(value: false, title: "List", symbol: "list.bullet"),
+                .init(value: true, title: "Calendar", symbol: "calendar"),
+            ])
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Activity view")
             .listRowSeparator(.hidden)
             if calendarVisible {
                 let applied = budget.appliedRuleIDs
@@ -516,14 +535,31 @@ struct BudgetScreen: View {
                                  select: { selectedDate = $0 })
                     .listRowSeparator(.hidden)
                 let rows = budget.transactions.filter { $0.date == activityDay }
-                Text(shortBudgetDate(activityDay)).font(ZenithStyle.sectionTitle)
-                    .listRowSeparator(.hidden)
+                // The daily net counts recorded transactions only, not scheduled ones.
+                let net = rows.reduce(Decimal.zero) { $0 + ($1.category == .income ? $1.amount : -$1.amount) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text((activityDay == today ? "Today, " : "") + shortBudgetDate(activityDay))
+                        .font(ZenithStyle.sectionTitle)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: ZenithStyle.gap)
+                    if !rows.isEmpty {
+                        Text("Net \(net < 0 ? "−" : "")\(formatMoney(net.magnitude))")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(ZenithStyle.secondary)
+                    }
+                }
+                .listRowSeparator(.hidden)
                 ForEach(pending.filter { $0.date(in: month) == activityDay }) { rule in
                     Button {
                         editor = .recurring
                     } label: {
-                        AmountRow(label: rule.subcategory + (activityDay <= today ? " · Due" : " · Scheduled"), amount: rule.amount)
+                        ScheduledSummary(rule: rule, due: activityDay <= today)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .listRowInsets(ZenithStyle.rowInsets(top: 6, bottom: 6))
+                    .listRowSeparator(.hidden)
                     .disabled(!canWrite)
                 }
                 if rows.isEmpty {

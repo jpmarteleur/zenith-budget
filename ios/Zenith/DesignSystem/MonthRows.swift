@@ -60,10 +60,39 @@ struct TransactionSummary: View {
                 AmountRow(
                     label: note.isEmpty ? transaction.subcategory : note,
                     amount: transaction.amount,
-                    prominentLabel: true
+                    prominentLabel: true,
+                    display: formatDirectedMoney(transaction.amount, category: category)
                 )
-                Text([category.rawValue, note.isEmpty ? nil : transaction.subcategory, shortBudgetDate(transaction.date)]
-                    .compactMap { $0 }.joined(separator: " · "))
+                Text([note.isEmpty ? category.rawValue : transaction.subcategory, relativeBudgetDate(transaction.date)]
+                    .joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(ZenithStyle.secondary)
+            }
+        }
+        .frame(minHeight: 52)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A recurring item not yet recorded this month, shown under its day in the calendar.
+struct ScheduledSummary: View {
+    let rule: RecurringEngine.Item
+    let due: Bool
+
+    var body: some View {
+        let note = rule.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(alignment: .center, spacing: ZenithStyle.gap) {
+            Image(systemName: "repeat")
+                .font(.body)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(BudgetCategory.bills.tint)
+                .frame(width: 40, height: 40)
+                .background(BudgetCategory.bills.tint.opacity(0.13), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: ZenithStyle.compact) {
+                AmountRow(label: note.isEmpty ? rule.subcategory : note, amount: rule.amount, prominentLabel: true,
+                          display: formatDirectedMoney(rule.amount, category: rule.category))
+                Text(due ? "Due · Review" : "Scheduled")
                     .font(.footnote)
                     .foregroundStyle(ZenithStyle.secondary)
             }
@@ -78,6 +107,8 @@ struct AmountRow: View {
     let amount: Decimal
     var highlightNegative = false
     var prominentLabel = false
+    /// Replaces the formatted amount, for rows that show direction instead of the stored sign.
+    var display: String?
 
     private var title: some View {
         Text(label)
@@ -101,7 +132,7 @@ struct AmountRow: View {
     }
 
     private var amountText: some View {
-        Text(formatMoney(amount))
+        Text(display ?? formatMoney(amount))
             .fontWeight(.medium)
             .monospacedDigit()
             .foregroundStyle(highlightNegative && amount < 0 ? ZenithStyle.negativeBalance : Color.primary)
@@ -110,6 +141,23 @@ struct AmountRow: View {
 
 func formatMoney(_ amount: Decimal) -> String {
     amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en-US")))
+}
+
+/// Money leaving the budget shows a minus; income and refunds of outflows show no sign.
+/// Display only: stored amounts are unchanged.
+func formatDirectedMoney(_ amount: Decimal, category: BudgetCategory) -> String {
+    let value = category == .income ? amount : -amount
+    let text = formatMoney(value.magnitude)
+    return value < 0 ? "−" + text : text
+}
+
+/// "Today" or "Yesterday" for recent local days, otherwise the short date.
+func relativeBudgetDate(_ key: String) -> String {
+    let today = MonthMath.todayKey()
+    if key == today { return "Today" }
+    if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now),
+       key == MonthMath.todayKey(at: yesterday) { return "Yesterday" }
+    return shortBudgetDate(key)
 }
 
 func shortBudgetDate(_ key: String) -> String {

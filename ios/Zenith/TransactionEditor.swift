@@ -42,7 +42,6 @@ struct TransactionEditor: View {
     @FocusState private var focus: Field?
     @ScaledMetric(relativeTo: .largeTitle) private var amountSize = 45
     @State private var showCalendar = false
-    @Namespace private var modeSpace
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private enum EntryStep: String {
@@ -161,39 +160,13 @@ struct TransactionEditor: View {
     }
 
     private var modeSelector: some View {
-        HStack(spacing: ZenithStyle.compact) {
-            modeSegment(.quick, title: "Quick", symbol: "bolt")
-            modeSegment(.manual, title: "Manual", symbol: "list.bullet")
-        }
-        .padding(ZenithStyle.compact)
-        .background(ZenithStyle.canvas, in: RoundedRectangle(cornerRadius: 16))
+        SegmentSwitch(
+            selection: Binding(get: { step }, set: { switchStep($0) }),
+            segments: [.init(value: .quick, title: "Quick", symbol: "bolt"),
+                       .init(value: .manual, title: "Manual", symbol: "list.bullet")],
+            track: ZenithStyle.canvas
+        )
         .disabled(isBusy || requiresReload)
-    }
-
-    private func modeSegment(_ value: EntryStep, title: String, symbol: String) -> some View {
-        let selected = step == value
-        return Button {
-            withAnimation(.snappy(duration: 0.25)) { switchStep(value) }
-        } label: {
-            Group {
-                if typeSize.isAccessibilitySize { Text(title) } else { Label(title, systemImage: symbol) }
-            }
-                .font(.body.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .foregroundStyle(selected ? ZenithStyle.ink : ZenithStyle.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(Color.white.opacity(0.14))
-                            .matchedGeometryEffect(id: "mode", in: modeSpace)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var quickFields: some View {
@@ -453,7 +426,6 @@ struct TransactionEditor: View {
     /// Quick and Manual share one form: Manual keeps any parsed fields, Quick keeps its text.
     private func switchStep(_ value: EntryStep) {
         guard value != step else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
         step = value
         validation = nil
         UserDefaults.standard.set(value.rawValue, forKey: Self.entryModeKey)
