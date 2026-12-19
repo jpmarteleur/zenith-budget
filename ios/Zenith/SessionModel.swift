@@ -27,6 +27,8 @@ final class SessionModel {
     private(set) var handlingLink = false
     private(set) var initialized = false
     private(set) var userID: UUID?
+    /// Shown in the account menu so the owner can see which account is signed in.
+    private(set) var email: String?
     private(set) var sentTo: String?
     private(set) var sendingLink = false
     private(set) var signingOut = false
@@ -48,6 +50,7 @@ final class SessionModel {
     func watch() async {
         for await (_, session) in auth.authStateChanges {
             userID = session?.user.id
+            email = session?.user.email
             initialized = true
             if session != nil { sentTo = nil }
         }

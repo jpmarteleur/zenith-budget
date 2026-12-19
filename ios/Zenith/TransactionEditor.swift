@@ -39,16 +39,26 @@ struct TransactionEditor: View {
     @State private var parsedText: String?
     @State private var isParsing = false
     @State private var plannedAmount = ""
+    @FocusState private var focus: Field?
+    @ScaledMetric(relativeTo: .largeTitle) private var amountSize = 45
+    @State private var showCalendar = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private enum EntryStep {
-        case quick, manual, review
+    private enum EntryStep: String {
+        case quick, manual
     }
+
+    private enum Field {
+        case text, amount
+    }
+
+    private static let entryModeKey = "zenith-entry-mode"
 
     private let calendar: Calendar
     private let dateRange: ClosedRange<Date>
 
     init(
-        mode: TransactionEditorMode, month: String, subcategories: Subcategories,
+        mode: TransactionEditorMode, month: String, subcategories: Subcategories, initialDay: String?,
         isWriting: Bool, isReloading: Bool, requiresReload: Bool, message: String?,
         parse: @escaping (String) async throws -> TransactionDetails,
         save: @escaping (TransactionDetails, Decimal?) async -> String?,
@@ -75,142 +85,322 @@ struct TransactionEditor: View {
         dateRange = first...last
 
         let original = mode.original
-        _step = State(initialValue: original == nil ? .quick : .manual)
-        let initialDate = original.flatMap { Self.localDate($0.date, calendar: calendar) } ?? today
+        let lastMode = UserDefaults.standard.string(forKey: Self.entryModeKey).flatMap(EntryStep.init) ?? .quick
+        _step = State(initialValue: original == nil ? lastMode : .manual)
+        let initialDate = (original?.date ?? initialDay).flatMap { Self.localDate($0, calendar: calendar) } ?? today
         _date = State(initialValue: dateRange.contains(initialDate) ? initialDate : first)
-        _amount = State(initialValue: original.map { NSDecimalNumber(decimal: $0.amount).stringValue } ?? "")
+        // The category gives the direction, so new amounts are positive; a stored sign is kept as text.
+        _amount = State(initialValue: original.map { Self.editableAmount($0.amount) } ?? "")
         _category = State(initialValue: original?.category ?? .expenses)
         _subcategory = State(initialValue: original.map { Data($0.subcategory.utf8) })
         _note = State(initialValue: original?.note ?? "")
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let error = validation ?? message {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.updatesFrequently)
-                        if requiresReload {
-                            Button("Reload activity") { Task { await reload() } }
-                                .disabled(isReloading)
-                        }
-                    }
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let error = validation ?? message { errorNotice(error) }
+                    if mode.original == nil { modeSelector }
+                    if step == .quick { quickFields } else { manualFields }
                 }
-                if step == .quick {
-                    Section {
-                        TextField("What did you spend or receive?", text: $text, prompt: Text("10 Chipotle"), axis: .vertical)
-                        Button("Enter manually") { showManualEntry() }
-                    } footer: {
-                        Text("Enter an amount and description. Review the suggestions before saving.")
-                    }
-                    .disabled(isBusy || requiresReload)
-                } else {
-                    transactionFields
-                    if mode.original == nil {
-                        Button(step == .review ? "Back to quick entry" : "Use quick entry") {
-                            step = .quick
-                            validation = nil
-                        }
-                        .disabled(isBusy || requiresReload)
-                    }
-                }
-
-                if let original = mode.original {
-                    Section {
-                        Button("Delete transaction", role: .destructive) { confirmDeletion = true }
-                            .disabled(isWriting || isReloading || requiresReload)
-                            .confirmationDialog("Delete this transaction?", isPresented: $confirmDeletion, titleVisibility: .visible) {
-                                Button("Delete", role: .destructive) {
-                                    validation = nil
-                                    Task { await delete(original) }
-                                }
-                            } message: {
-                                Text("This will remove it from this month’s activity and totals.")
-                            }
-                    }
-                }
+                .padding(.horizontal, ZenithStyle.pageInset)
+                .padding(.bottom, ZenithStyle.inset)
             }
-            .environment(\.calendar, calendar)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(requiresReload ? "Close" : "Cancel") { dismiss() }
-                        .disabled(isBusy)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isBusy {
-                        ProgressView().accessibilityLabel(progressLabel)
-                    } else if !requiresReload {
-                        if step == .quick {
-                            Button("Review") { Task { await readProposal() } }
-                                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        } else {
-                            Button("Save") { submit() }
-                        }
-                    }
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         }
+        .foregroundStyle(ZenithStyle.ink)
+        .tint(ZenithStyle.accent)
+        .environment(\.calendar, calendar)
+        .presentationBackground(ZenithStyle.surface)
+        .presentationDetents([.fraction(0.74), .large])
+        .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(isBusy)
+        .onAppear {
+            guard mode.original == nil else { return }
+            focus = step == .quick ? .text : .amount
+        }
     }
 
-    private var transactionFields: some View {
-        Section {
-            LabeledContent("Amount (USD)") {
-                TextField("Amount (USD)", text: $amount, prompt: Text("0.00"))
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                    .multilineTextAlignment(.trailing)
+    // MARK: Layout
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ZenithStyle.gap) {
+            Text(title)
+                .font(ZenithStyle.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button(requiresReload ? "Close" : "Cancel") { dismiss() }
+                .foregroundStyle(ZenithStyle.accent)
+                .frame(minHeight: 44)
+                .disabled(isBusy)
+        }
+        .padding(.horizontal, ZenithStyle.pageInset)
+        .padding(.top, 22)
+        .padding(.bottom, ZenithStyle.compact)
+    }
+
+    private func errorNotice(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: ZenithStyle.gap) {
+            Label(error, systemImage: "exclamationmark.circle")
+                .foregroundStyle(ZenithStyle.negativeBalance)
+                .accessibilityAddTraits(.updatesFrequently)
+            if requiresReload {
+                Button("Reload activity") { Task { await reload() } }
+                    .foregroundStyle(ZenithStyle.accent)
+                    .disabled(isReloading)
             }
-            DatePicker("Date", selection: $date, in: dateRange, displayedComponents: .date)
-            Picker("Category", selection: Binding(get: { category }, set: changeCategory)) {
-                ForEach(BudgetCategory.allCases, id: \.self) { option in
-                    Text(option.rawValue).tag(option)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(ZenithStyle.canvas, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var modeSelector: some View {
+        SegmentSwitch(
+            selection: Binding(get: { step }, set: { switchStep($0) }),
+            segments: [.init(value: .quick, title: "Quick", symbol: "bolt"),
+                       .init(value: .manual, title: "Manual", symbol: "list.bullet")],
+            track: ZenithStyle.canvas
+        )
+        .disabled(isBusy || requiresReload)
+    }
+
+    private var quickFields: some View {
+        VStack(alignment: .leading, spacing: ZenithStyle.gap) {
+            Text("What did you spend or receive?")
+                .font(ZenithStyle.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
+            TextField("Amount and description", text: $text, axis: .vertical)
+                .lineLimit(2...5)
+                .focused($focus, equals: .text)
+                .padding(14)
+                .background(ZenithStyle.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.12)))
+            Button {
+                withAnimation(.snappy) { showCalendar.toggle() }
+            } label: {
+                Label(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()),
+                      systemImage: "calendar")
+                    .foregroundStyle(ZenithStyle.ink)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Date")
+            .accessibilityValue(date.formatted(date: .complete, time: .omitted))
+            .accessibilityHint(showCalendar ? "Hides the calendar" : "Shows the calendar")
+            if showCalendar { calendarPicker }
+            Text("You can change the details before saving.")
+                .font(.subheadline)
+                .foregroundStyle(ZenithStyle.secondary)
+        }
+        .disabled(isBusy || requiresReload)
+    }
+
+    private var manualFields: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            amountField
+                .padding(.bottom, ZenithStyle.gap)
+            separator
+            row("Date") {
+                Button {
+                    withAnimation(.snappy) { showCalendar.toggle() }
+                } label: {
+                    menuValue(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Date")
+                .accessibilityValue(date.formatted(date: .complete, time: .omitted))
             }
+            if showCalendar { calendarPicker }
+            separator
+            row("Category") {
+                Menu {
+                    Picker("Category", selection: Binding(get: { category }, set: changeCategory)) {
+                        ForEach(BudgetCategory.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                } label: {
+                    menuValue(category.rawValue)
+                }
+                .accessibilityLabel("Category, \(category.rawValue)")
+            }
+            separator
             if creatingSubcategory {
-                TextField("New subcategory name", text: $newName)
-                if step == .review {
-                    TextField("Planned amount (optional)", text: $plannedAmount, prompt: Text("0.00"))
-                        .keyboardType(.numbersAndPunctuation)
+                row("New subcategory") {
+                    TextField("Name", text: $newName)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityLabel("New subcategory name")
                 }
+                separator
+                if parsedText != nil {
+                    row("Planned amount") {
+                        TextField("Optional", text: $plannedAmount)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityLabel("Planned amount (optional)")
+                    }
+                    separator
+                }
+            } else {
+                row("Subcategory") {
+                    Menu {
+                        Picker("Subcategory", selection: $subcategory) {
+                            ForEach(subcategories[category], id: \.id) { item in
+                                Text(item.name).tag(Data(item.name.utf8) as Data?)
+                            }
+                            if let original = mode.original, original.category == category,
+                               !subcategories[category].contains(where: { TransactionValidation.sameName($0.name, original.subcategory) }) {
+                                Text("\(original.subcategory) (from history)").tag(Data(original.subcategory.utf8) as Data?)
+                            }
+                        }
+                        if mode.original == nil {
+                            Divider()
+                            Button("New subcategory", systemImage: "plus") {
+                                subcategory = nil
+                                creatingSubcategory = true
+                            }
+                        }
+                    } label: {
+                        menuValue(subcategoryName ?? "Choose…")
+                    }
+                    .accessibilityLabel("Subcategory, \(subcategoryName ?? "none chosen")")
+                }
+                separator
+            }
+            row("Description") {
+                TextField("Optional", text: $note, axis: .vertical)
+                    .lineLimit(1...3)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Description")
+            }
+            separator
+            if creatingSubcategory {
                 Button("Choose an existing subcategory") {
                     creatingSubcategory = false
                     newName = ""
                 }
-            } else {
-                Picker("Subcategory", selection: $subcategory) {
-                    Text("Choose a subcategory").tag(nil as Data?)
-                    ForEach(subcategories[category], id: \.id) { item in
-                        Text(item.name).tag(Data(item.name.utf8) as Data?)
-                    }
-                    if let original = mode.original, original.category == category,
-                       !subcategories[category].contains(where: { TransactionValidation.sameName($0.name, original.subcategory) }) {
-                        Text("\(original.subcategory) (from history)").tag(Data(original.subcategory.utf8) as Data?)
-                    }
-                }
-                if mode.original == nil {
-                    Button("Create a subcategory…") {
-                        subcategory = nil
-                        creatingSubcategory = true
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Description").accessibilityHidden(true)
-                TextField("Description", text: $note, prompt: Text("Optional"), axis: .vertical)
-                    .accessibilityLabel("Description")
+                .foregroundStyle(ZenithStyle.accent)
+                .frame(minHeight: 44)
+                .padding(.top, ZenithStyle.compact)
             }
         }
         .disabled(isWriting || isReloading || requiresReload)
     }
 
+    private var amountField: some View {
+        VStack(alignment: .leading, spacing: ZenithStyle.compact) {
+            Text("Amount (USD)").font(ZenithStyle.caption).foregroundStyle(ZenithStyle.secondary)
+                .accessibilityHidden(true)
+            TextField("Amount (USD)", text: $amount, prompt: Text("0.00").foregroundStyle(ZenithStyle.secondary.opacity(0.6)))
+                .keyboardType(.decimalPad)
+                .focused($focus, equals: .amount)
+                .font(.system(size: amountSize, weight: .medium))
+                .monospacedDigit()
+        }
+    }
+
+    private var calendarPicker: some View {
+        DatePicker("Date", selection: $date, in: dateRange, displayedComponents: .date)
+            .datePickerStyle(.graphical)
+            .labelsHidden()
+            .padding(.bottom, ZenithStyle.compact)
+            .onChange(of: date) { withAnimation(.snappy) { showCalendar = false } }
+    }
+
+    private var separator: some View {
+        Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
+    }
+
+    @ViewBuilder
+    private func row<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: ZenithStyle.compact))
+            : AnyLayout(HStackLayout(spacing: ZenithStyle.gap))
+        layout {
+            Text(label).foregroundStyle(ZenithStyle.secondary)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            value()
+        }
+        .frame(minHeight: 52)
+        .padding(.vertical, ZenithStyle.compact)
+    }
+
+    private func menuValue(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Text(text).multilineTextAlignment(.trailing)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ZenithStyle.secondary)
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(ZenithStyle.ink)
+        .contentShape(Rectangle())
+    }
+
+    private var actions: some View {
+        VStack(spacing: ZenithStyle.compact) {
+            if !requiresReload {
+                Button(action: primaryAction) {
+                    ZStack {
+                        Text(primaryTitle).opacity(isBusy ? 0 : 1)
+                        if isBusy { ProgressView().tint(ZenithStyle.canvas) }
+                    }
+                    .font(.headline)
+                    .foregroundStyle(ZenithStyle.canvas)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(ZenithStyle.accent.opacity(primaryEnabled ? 1 : 0.45), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!primaryEnabled)
+                .accessibilityLabel(isBusy ? progressLabel : primaryTitle)
+            }
+            if let original = mode.original {
+                Button("Delete transaction") { confirmDeletion = true }
+                    .foregroundStyle(ZenithStyle.negativeBalance)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(isWriting || isReloading || requiresReload)
+                    .confirmationDialog("Delete this transaction?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            validation = nil
+                            Task { await delete(original) }
+                        }
+                    } message: {
+                        Text("This will remove it from this month’s activity and totals.")
+                    }
+            }
+        }
+        .padding(.horizontal, ZenithStyle.pageInset)
+        .padding(.top, ZenithStyle.gap)
+        .padding(.bottom, ZenithStyle.gap)
+        .background(ZenithStyle.surface)
+    }
+
+    private var primaryTitle: String {
+        if step == .quick { return "Review" }
+        return mode.original == nil ? "Save transaction" : "Save changes"
+    }
+
+    private var primaryEnabled: Bool {
+        guard !isBusy else { return false }
+        return step == .manual || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func primaryAction() {
+        if step == .quick { Task { await readProposal() } } else { submit() }
+    }
+
+    private var subcategoryName: String? {
+        subcategory.map { String(decoding: $0, as: UTF8.self) }
+    }
+
     private var title: String {
-        if mode.original != nil { return "Edit transaction" }
-        return step == .review ? "Review transaction" : "Add transaction"
+        mode.original == nil ? "Add transaction" : "Edit transaction"
     }
 
     private var isBusy: Bool { isParsing || isWriting || isReloading }
@@ -233,16 +423,13 @@ struct TransactionEditor: View {
         plannedAmount = ""
     }
 
-    private func showManualEntry() {
-        if parsedText != nil {
-            parsedText = nil
-            category = .expenses
-            resetSubcategory()
-            amount = ""
-            note = ""
-        }
-        step = .manual
+    /// Quick and Manual share one form: Manual keeps any parsed fields, Quick keeps its text.
+    private func switchStep(_ value: EntryStep) {
+        guard value != step else { return }
+        step = value
         validation = nil
+        UserDefaults.standard.set(value.rawValue, forKey: Self.entryModeKey)
+        focus = value == .quick ? .text : (amount.isEmpty ? .amount : nil)
     }
 
     private func readProposal() async {
@@ -250,7 +437,8 @@ struct TransactionEditor: View {
         guard step == .quick, !input.isEmpty, !isBusy, !requiresReload else { return }
         validation = nil
         if parsedText == input {
-            step = .review
+            step = .manual
+            focus = nil
             return
         }
         isParsing = true
@@ -259,7 +447,7 @@ struct TransactionEditor: View {
             let proposal = try await parse(input)
             try Task.checkCancellation()
             let existing = TransactionValidation.existingSubcategory(for: proposal, in: subcategories)
-            amount = NSDecimalNumber(decimal: proposal.amount).stringValue
+            amount = Self.editableAmount(proposal.amount)
             category = proposal.category
             subcategory = existing.map { Data($0.utf8) }
             creatingSubcategory = existing == nil
@@ -267,7 +455,8 @@ struct TransactionEditor: View {
             plannedAmount = ""
             note = proposal.note
             parsedText = input
-            step = .review
+            step = .manual
+            focus = nil
         } catch is CancellationError {
             return
         } catch let failure as TransactionParser.Failure {
@@ -278,7 +467,7 @@ struct TransactionEditor: View {
     }
 
     private func submit() {
-        guard step != .quick, !isBusy, !requiresReload else { return }
+        guard step == .manual, !isBusy, !requiresReload else { return }
         let name = creatingSubcategory ? newName : subcategory.map { String(decoding: $0, as: UTF8.self) } ?? ""
         guard let value = TransactionValidation.parseAmount(amount, locale: locale) else {
             validation = amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Enter an amount." : "Enter a valid amount."
@@ -300,7 +489,7 @@ struct TransactionEditor: View {
         var newAllocation: Decimal?
         if creatingSubcategory {
             let input = plannedAmount.trimmingCharacters(in: .whitespacesAndNewlines)
-            if step == .review && !input.isEmpty {
+            if parsedText != nil && !input.isEmpty {
                 guard let planned = TransactionValidation.parseAmount(input, locale: locale) else {
                     validation = "Enter a valid planned amount."
                     return
@@ -318,6 +507,14 @@ struct TransactionEditor: View {
                 newName = ""
             }
         }
+    }
+
+    /// Shows at least two decimals without rounding: 6.4 becomes 6.40 and 6.125 stays 6.125.
+    private static func editableAmount(_ value: Decimal) -> String {
+        let text = NSDecimalNumber(decimal: value).stringValue
+        guard let dot = text.firstIndex(of: ".") else { return text + ".00" }
+        let decimals = text.distance(from: text.index(after: dot), to: text.endIndex)
+        return decimals < 2 ? text + String(repeating: "0", count: 2 - decimals) : text
     }
 
     private static func localDate(_ key: String, calendar: Calendar) -> Date? {

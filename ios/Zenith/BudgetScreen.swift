@@ -5,32 +5,14 @@ struct BudgetScreen: View {
     let userID: UUID
     let repository: any BudgetRepository
     let session: SessionModel
+    @State private var selectedTab = MonthTab.overview
+    @State private var query = ""
+    @State private var filterCategory: BudgetCategory?
+    @State private var calendarVisible = false
+    @State private var selectedDate: String?
+    @State private var showList = false
+    @State private var selectedCategory: BudgetCategory?
     @State private var confirmSignOut = false
-
-    var body: some View {
-        NavigationStack {
-            MonthContent(userID: userID, repository: repository, session: session)
-                .id(userID)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right") {
-                            confirmSignOut = true
-                        }
-                        .labelStyle(.iconOnly)
-                        .disabled(session.signingOut)
-                    }
-                }
-                .confirmationDialog("Sign out of Zenith on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
-                }
-        }
-    }
-}
-
-private struct MonthContent: View {
-    let userID: UUID
-    let repository: any BudgetRepository
-    let session: SessionModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var today = MonthMath.todayKey()
     @State private var month = MonthMath.currentMonthKey()
@@ -68,26 +50,41 @@ private struct MonthContent: View {
     }
 
     var body: some View {
-        Group {
-            switch state {
-            case .loading:
-                ProgressView("Loading budget…")
-            case .absent:
-                status("No budget for this month", icon: "calendar", detail: activityMessage ?? "Create a budget to start planning this month.")
-            case .failed:
-                status("Couldn’t load your budget", icon: "exclamationmark.circle", detail: activityMessage ?? "Check your connection and try again.")
-            case .loaded(let budget):
-                monthList(budget).refreshable { if editor == nil { await load(allowAuto: true) } }
+        // One account-scoped load and editor lifecycle, independent of tab selection.
+        TabView(selection: barSelection) {
+            ForEach(MonthTab.allCases, id: \.self) { tab in
+                Tab(tab.rawValue, systemImage: tab.symbol, value: MonthBarItem.tab(tab)) {
+                    NavigationStack {
+                        VStack(spacing: 0) {
+                            header(for: tab)
+                            content(for: tab)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .background(ZenithStyle.canvas)
+                        .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(item: tab == .budget ? $selectedCategory : .constant(nil)) { category in
+                            categoryDetail(category)
+                        }
+                    }
+                }
             }
+            Tab(value: MonthBarItem.add, role: .separatedAction) {
+                // Never shown: choosing Add opens the entry sheet and keeps the current tab.
+                Color.clear
+            } label: {
+                // An original-colour image keeps the glyph mint instead of the bar's grey.
+                Label { Text("Add transaction") } icon: { Image(uiImage: Self.addGlyph) }
+            }
+            .disabled(!canAdd)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(budgetMonthLabel(month))
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) { monthMenu }
+        .onChange(of: month) {
+            selectedDate = nil
+            query = ""
+            filterCategory = nil
         }
-        .task { await load(allowAuto: true) }
-        .onChange(of: scenePhase) { _, phase in
+        .preferredColorScheme(.dark)
+        .tint(ZenithStyle.accent)
+        .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active, editor == nil { Task { await load(allowAuto: true) } }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
@@ -106,12 +103,36 @@ private struct MonthContent: View {
         }
     }
 
+    private static let addGlyph: UIImage = {
+        let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        let image = UIImage(systemName: "plus", withConfiguration: config) ?? UIImage()
+        return image.withTintColor(UIColor(ZenithStyle.accent), renderingMode: .alwaysOriginal)
+    }()
+
+    private var barSelection: Binding<MonthBarItem> {
+        Binding {
+            .tab(selectedTab)
+        } set: { item in
+            switch item {
+            case .tab(let tab):
+                guard tab != selectedTab else { return }
+                UISelectionFeedbackGenerator().selectionChanged()
+                selectedTab = tab
+            case .add:
+                guard canAdd, editor == nil else { return }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                editor = .transaction(.add)
+            }
+        }
+    }
+
     @ViewBuilder
     private func budgetEditor(_ editor: MonthEditor, budget: BudgetMonth) -> some View {
         switch editor {
         case .transaction(let mode):
             TransactionEditor(
                 mode: mode, month: month, subcategories: budget.subcategories,
+                initialDay: selectedTab == .activity && calendarVisible ? activityDay : nil,
                 isWriting: gate.isWriting, isReloading: isFetching, requiresReload: gate.requiresReload,
                 message: activityMessage,
                 parse: { text in
@@ -145,7 +166,42 @@ private struct MonthContent: View {
         return months?.first.map { MonthMath.nextMonth(after: $0) } ?? month
     }
 
-    private var monthMenu: some View {
+    private func header(for tab: MonthTab) -> some View {
+        HStack(spacing: ZenithStyle.gap) {
+            if tab != .overview {
+                Text(tab.rawValue).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            monthMenu(prominent: tab == .overview)
+            if tab == .overview {
+                Spacer(minLength: 0)
+                Menu {
+                    Section(session.email ?? "Signed in") {
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                            confirmSignOut = true
+                        }
+                        .disabled(session.signingOut)
+                    }
+                } label: {
+                    Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(ZenithStyle.accent)
+                        .frame(width: 44, height: 44)
+                }
+                .tint(.red)
+                .accessibilityLabel("Account")
+                // Attached to the account button so iOS presents it from there.
+                .confirmationDialog("Sign out of Zenith on this iPhone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("You'll need to sign in again to see your budget.")
+                }
+            }
+        }
+        .padding(.horizontal, ZenithStyle.pageInset)
+        .padding(.top, 6)
+    }
+
+    private func monthMenu(prominent: Bool) -> some View {
         Menu {
             Button("Create month", systemImage: "plus") { editor = .create }
                 .disabled(months == nil || rules == nil)
@@ -166,9 +222,30 @@ private struct MonthContent: View {
                 }
             }
         } label: {
-            Label("Budget months", systemImage: "calendar").labelStyle(.iconOnly)
+            HStack(spacing: ZenithStyle.compact) {
+                monthTitle(prominent: prominent)
+                    .font(prominent ? .title2.weight(.semibold) : .subheadline.weight(.medium))
+                    .multilineTextAlignment(prominent ? .leading : .trailing)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel("Budget months, \(budgetMonthLabel(month))")
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(prominent ? ZenithStyle.ink : ZenithStyle.accent)
+            .frame(minHeight: 44)
         }
         .disabled(!canWrite)
+    }
+
+    /// Overview shows the month in full weight and the year lighter, as in the Daily study.
+    private func monthTitle(prominent: Bool) -> Text {
+        let label = budgetMonthLabel(month)
+        var title = AttributedString(label)
+        if prominent, let space = title.characters.lastIndex(of: " ") {
+            title[space...].foregroundColor = ZenithStyle.secondary
+            title[space...].font = .title2.weight(.regular)
+        }
+        return Text(title)
     }
 
     private func load(allowAuto: Bool = false) async {
@@ -382,6 +459,7 @@ private struct MonthContent: View {
             if case .absent = state, canWrite, months != nil, rules != nil {
                 Button("Create month") { editor = .create }
                     .buttonStyle(.borderedProminent)
+                    .foregroundStyle(ZenithStyle.canvas)
             }
             Button("Refresh") {
                 Task { await load(allowAuto: true) }
@@ -391,212 +469,232 @@ private struct MonthContent: View {
         }
     }
 
-    private func monthList(_ budget: BudgetMonth) -> some View {
-        let totals = budget.totals
-        return List {
-            if let monthNotice { Section { Text(monthNotice).foregroundStyle(.secondary) } }
-            if let activityMessage, gate.requiresReload || reloadFailed {
-                Section {
-                    Label(activityMessage, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                    Button("Reload activity") { Task { await load() } }
-                        .disabled(isFetching || gate.isWriting)
+    private var activityDay: String {
+        if let selectedDate, MonthMath.contains(date: selectedDate, in: month) { return selectedDate }
+        return today.hasPrefix(month) ? today : MonthMath.monthDayToDate(month, day: 1)
+    }
+
+    private var canAdd: Bool {
+        guard case .loaded = state else { return false }
+        return canWrite
+    }
+
+    @ViewBuilder
+    private func content(for tab: MonthTab) -> some View {
+        switch state {
+        case .loading:
+            ProgressView("Loading budget…")
+        case .absent:
+            status("No budget for this month", icon: "calendar", detail: activityMessage ?? "Create a budget to start planning this month.")
+        case .failed:
+            status("Couldn’t load your budget", icon: "exclamationmark.circle", detail: activityMessage ?? "Check your connection and try again.")
+        case .loaded(let budget):
+            List {
+                monthRows(for: tab, budget: budget)
+                    .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { if editor == nil { await load(allowAuto: true) } }
+        }
+    }
+
+    @ViewBuilder
+    private func monthRows(for tab: MonthTab, budget: BudgetMonth) -> some View {
+        notices
+        switch tab {
+        case .overview:
+            let totals = budget.totals
+            OverviewSummary(totals: totals, month: month, balances: BudgetCalculator.dailyBalances(
+                month: month, today: today, subcategories: budget.subcategories,
+                transactions: budget.transactions.map(\.details)
+            ))
+            .id(month)
+            .listRowInsets(ZenithStyle.rowInsets(top: 8, bottom: 4))
+            .listRowSeparator(.hidden)
+            recurringRow(applied: budget.appliedRuleIDs)
+            sectionTitle("Recent activity", showAll: budget.transactions.count > 2)
+            transactions(budget.transactions.prefix(2))
+            AmountRow(label: "Remaining to allocate", amount: totals.allocationBalance, highlightNegative: true)
+                .padding(.vertical, ZenithStyle.compact)
+                .listRowInsets(ZenithStyle.rowInsets(top: 8, bottom: 8))
+                .listRowSeparator(.hidden)
+        case .activity:
+            SegmentSwitch(selection: $calendarVisible, segments: [
+                .init(value: false, title: "List", symbol: "list.bullet"),
+                .init(value: true, title: "Calendar", symbol: "calendar"),
+            ])
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Activity view")
+            .listRowSeparator(.hidden)
+            if calendarVisible {
+                let applied = budget.appliedRuleIDs
+                let pending = (rules ?? []).filter { !applied.contains($0.ruleID) }
+                ActivityCalendar(month: month, day: activityDay, rows: budget.transactions,
+                                 pending: pending,
+                                 select: { selectedDate = $0 })
+                    .listRowSeparator(.hidden)
+                let rows = budget.transactions.filter { $0.date == activityDay }
+                // The daily net counts recorded transactions only, not scheduled ones.
+                let net = rows.reduce(Decimal.zero) { $0 + ($1.category == .income ? $1.amount : -$1.amount) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text((activityDay == today ? "Today, " : "") + shortBudgetDate(activityDay))
+                        .font(ZenithStyle.sectionTitle)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: ZenithStyle.gap)
+                    if !rows.isEmpty {
+                        Text("Net \(net < 0 ? "−" : "")\(formatMoney(net.magnitude))")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(ZenithStyle.secondary)
+                    }
+                }
+                .listRowSeparator(.hidden)
+                ForEach(pending.filter { $0.date(in: month) == activityDay }) { rule in
+                    Button {
+                        editor = .recurring
+                    } label: {
+                        ScheduledSummary(rule: rule, due: activityDay <= today)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(ZenithStyle.rowInsets(top: 6, bottom: 6))
+                    .listRowSeparator(.hidden)
+                    .disabled(!canWrite)
+                }
+                if rows.isEmpty {
+                    Text("No recorded transactions this day.").foregroundStyle(ZenithStyle.secondary)
+                } else {
+                    transactions(rows[...])
+                }
+            } else {
+                ActivityFilters(query: $query, category: $filterCategory)
+                    .listRowSeparator(.hidden)
+                let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                let matches = budget.transactions.filter { row in
+                    guard filterCategory == nil || row.category == filterCategory else { return false }
+                    guard !search.isEmpty else { return true }
+                    return [row.note ?? "", row.subcategory, row.category.rawValue, row.date,
+                            shortBudgetDate(row.date), formatMoney(row.amount), NSDecimalNumber(decimal: row.amount).stringValue]
+                        .contains { $0.localizedCaseInsensitiveContains(search) }
+                }
+                if matches.isEmpty && (!search.isEmpty || filterCategory != nil) {
+                    ContentUnavailableView {
+                        Label("No matching transactions", systemImage: "magnifyingglass")
+                    } actions: {
+                        Button("Clear filters") {
+                            query = ""
+                            filterCategory = nil
+                        }
+                    }
+                    .listRowSeparator(.hidden)
+                } else {
+                    transactions(matches[...])
                 }
             }
-            Section("This month") {
-                let remaining = totals.remainingToBudget
-                let shownRemaining = BudgetCalculator.planStatus(remaining) == .allocated ? 0 : remaining
-                AmountRow(label: "Remaining to allocate", amount: shownRemaining, highlightNegative: true)
-                AmountRow(label: "Remaining to spend", amount: totals.remainingToSpend, highlightNegative: true)
-            }
-            Section("Categories") {
+        case .budget:
+            let totals = budget.totals
+            AllocationSummary(totals: totals)
+                .listRowInsets(ZenithStyle.rowInsets(top: 8, bottom: 8))
+            CategoryHeader(categories: totals.categories, showList: $showList)
+            if showList {
                 ForEach(totals.categories, id: \.category) { category in
                     CategorySummary(category: category, canEdit: canWrite) { item in
                         editor = .allocation(category.category, item)
                     }
                 }
+            } else {
+                CategoryTiles(categories: totals.categories) { selectedCategory = $0 }
+                    .listRowInsets(ZenithStyle.rowInsets(top: 10, bottom: 10))
+                    .listRowSeparator(.hidden)
             }
-            Section("Transactions") {
+        }
+    }
+
+    @ViewBuilder
+    private func categoryDetail(_ category: BudgetCategory) -> some View {
+        if case .loaded(let budget) = state,
+           let totals = budget.totals.categories.first(where: { $0.category == category }) {
+            List {
+                notices
+                CategorySummary(category: totals, canEdit: canWrite, expanded: true) { item in
+                    editor = .allocation(category, item)
+                }
+            }
+            .navigationTitle(category.rawValue)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
+        }
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        if let monthNotice { Text(monthNotice).foregroundStyle(ZenithStyle.secondary) }
+        if let activityMessage, gate.requiresReload || reloadFailed {
+            Label(activityMessage, systemImage: "exclamationmark.circle")
+            Button("Reload activity") { Task { await load() } }
+                .disabled(isFetching || gate.isWriting)
+        }
+    }
+
+    private func sectionTitle(_ title: String, showAll: Bool = false) -> some View {
+        HStack {
+            Text(title).font(ZenithStyle.sectionTitle).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if showAll {
+                Button { selectedTab = .activity } label: {
+                    Text("See all").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .listRowInsets(ZenithStyle.rowInsets(top: 6, bottom: 0))
+        .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder
+    private func recurringRow(applied: Set<String>) -> some View {
+        if let rules {
+            if !rules.isEmpty {
                 Button {
-                    editor = .transaction(.add)
+                    editor = .recurring
                 } label: {
-                    Label(budget.transactions.isEmpty ? "Add first transaction" : "Add transaction", systemImage: "plus.circle.fill")
-                }
-                .disabled(!canWrite)
-                if let rules, !rules.isEmpty {
-                    Button("Recurring", systemImage: "repeat") { editor = .recurring }
-                        .disabled(!canWrite)
-                } else if rules == nil {
-                    Button("Reload recurring rules", systemImage: "arrow.clockwise") { Task { await load() } }
-                        .disabled(!canWrite)
-                }
-                if budget.transactions.isEmpty {
-                    Text("No transactions this month.").foregroundStyle(.secondary)
-                } else {
-                    ForEach(budget.transactions) { transaction in
-                        Button {
-                            editor = .transaction(.edit(transaction))
-                        } label: {
-                            HStack {
-                                TransactionSummary(transaction: transaction)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Edit or delete transaction")
-                        .disabled(!canWrite)
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-    }
-}
-
-private struct CategorySummary: View {
-    let category: CategoryTotals
-    let canEdit: Bool
-    let edit: (Subcategory) -> Void
-
-    var body: some View {
-        if category.subcategories.isEmpty {
-            heading
-        } else {
-            DisclosureGroup { subcategories } label: { heading }
-        }
-    }
-
-    private var heading: some View {
-        let activity = BudgetCalculator.activity(category: category.category, expected: category.expected, actual: category.actual)
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(category.category.rawValue).font(.headline)
-            AmountRow(label: "Planned", amount: category.expected)
-            AmountRow(label: category.category.goalVerb?.capitalized ?? "Recorded", amount: category.actual)
-            if category.category.goalVerb == nil && (category.expected != 0 || category.actual != 0) {
-                AmountRow(label: activity.label == "over" ? "Over plan" : "Left in plan", amount: activity.amount)
-            }
-            if let percent = activity.percent {
-                let percentage = (percent / 100).formatted(.percent.precision(.fractionLength(0)))
-                ProgressView(value: NSDecimalNumber(decimal: min(max(percent, 0), 100)).doubleValue, total: 100) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text(percentage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .tint(category.category.progressTint)
-                .accessibilityLabel("Percentage of plan")
-                .accessibilityValue(percentage)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var subcategories: some View {
-        ForEach(Array(category.subcategories.enumerated()), id: \.offset) { _, activity in
-            if let plan = activity.planned {
-                Button {
-                    edit(plan)
-                } label: {
-                    HStack {
-                        subcategoryDetails(activity)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
+                    RecurringSummary(rules: rules, applied: applied, month: month, today: today)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Edit allocation")
-                .disabled(!canEdit)
-            } else {
-                subcategoryDetails(activity)
+                .accessibilityLabel("Recurring")
+                .listRowInsets(ZenithStyle.rowInsets(top: 14, bottom: 8))
+                .listRowSeparator(.hidden)
+                .disabled(!canWrite)
             }
+        } else {
+            Button("Reload recurring rules", systemImage: "arrow.clockwise") { Task { await load() } }
+                .disabled(!canWrite)
         }
     }
 
-    private func subcategoryDetails(_ activity: SubcategoryActivity) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(activity.name).font(.subheadline.bold())
-            if let plan = activity.planned {
-                AmountRow(label: "Planned", amount: plan.expected)
-                if plan.excludeFromBudget == true {
-                    Text("Excluded from totals").font(.caption).foregroundStyle(.secondary)
+    @ViewBuilder
+    private func transactions(_ rows: ArraySlice<TransactionRow>) -> some View {
+        if rows.isEmpty {
+            Text("No transactions this month.").foregroundStyle(ZenithStyle.secondary)
+            Button("Add first transaction", systemImage: "plus.circle.fill") {
+                editor = .transaction(.add)
+            }
+            .disabled(!canWrite)
+        } else {
+            ForEach(rows) { transaction in
+                Button {
+                    editor = .transaction(.edit(transaction))
+                } label: {
+                    TransactionSummary(transaction: transaction)
+                        .contentShape(Rectangle())
                 }
-            }
-            AmountRow(label: "Recorded", amount: activity.actual)
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct AmountRow: View {
-    let label: String
-    let amount: Decimal
-    var highlightNegative = false
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label).foregroundStyle(.secondary).fixedSize()
-                Spacer()
-                amountText.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label).foregroundStyle(.secondary)
-                amountText
+                .buttonStyle(.plain)
+                .listRowInsets(ZenithStyle.rowInsets(top: 6, bottom: 6))
+                .listRowSeparator(.hidden)
+                .accessibilityHint("Edit or delete transaction")
+                .disabled(!canWrite)
             }
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var amountText: some View {
-        Text(formatMoney(amount))
-            .fontWeight(.semibold)
-            .monospacedDigit()
-            .foregroundStyle(highlightNegative && amount < 0 ? Color.red : Color.primary)
-    }
-}
-
-private struct TransactionSummary: View {
-    let transaction: TransactionRow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            AmountRow(label: transaction.subcategory, amount: transaction.amount)
-            Text("\(transaction.category.rawValue) · \(transaction.date)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if let note = transaction.note, !note.isEmpty {
-                Text(note).font(.subheadline)
-            }
-        }
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private func formatMoney(_ amount: Decimal) -> String {
-    amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en-US")))
-}
-
-private extension BudgetCategory {
-    var progressTint: Color {
-        // The category palette from the web's constants.ts.
-        let rgb: UInt32 = switch self {
-        case .income: 0x00754A
-        case .expenses: 0xC0563B
-        case .bills: 0xC08A2D
-        case .savings: 0x2F7E92
-        case .investments: 0x77852E
-        case .debts: 0x9E3B32
-        }
-        return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
     }
 }

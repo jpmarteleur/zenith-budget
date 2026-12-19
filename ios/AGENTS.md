@@ -44,7 +44,7 @@ Automated tests live in the `ZenithDomain` package. Put new logic there when it 
 
 ## Swift conventions seen in the code
 
-- Swift 6 language mode, iOS 17 minimum.
+- Swift 6 language mode, iOS 26 minimum for the app (the `ZenithDomain` package still declares iOS 17).
 - Domain code is pure Foundation logic in caseless enums used as namespaces (`MonthMath`, `BudgetCalculator`, `TransactionValidation`). Types shared with the app are `public`; internal ones are tested with `@testable import ZenithDomain`.
 - Domain models are value types (`struct`/`enum`) marked `Sendable`, often `Codable` and `Equatable`.
 - Money is `Decimal`, not `Double`. Dates and months are strings (`"YYYY-MM-DD"`, `"YYYY-MM"`) handled by `MonthMath` in the phone's local time zone.

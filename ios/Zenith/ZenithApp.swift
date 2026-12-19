@@ -29,6 +29,9 @@ struct ZenithApp: App {
                     ? UIColor(red: 0.68, green: 0.87, blue: 0.78, alpha: 1)
                     : UIColor(red: 0.12, green: 0.22, blue: 0.20, alpha: 1)
             }))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ZenithStyle.canvas)
+            .preferredColorScheme(.dark)
             .task { await session.watch() }
             .onOpenURL { url in Task { await session.open(url) } }
         }
@@ -44,7 +47,7 @@ private struct SignInScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Zenith Budget")
-                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
 
                 if session.handlingLink {
@@ -76,14 +79,14 @@ private struct SignInScreen: View {
                             .submitLabel(.go)
                             .focused($editingEmail)
                             .padding(12)
-                            .background(.background, in: RoundedRectangle(cornerRadius: 10))
+                            .background(ZenithStyle.surface, in: RoundedRectangle(cornerRadius: 14))
                             .onSubmit(sendLink)
                         Text("We’ll email you a sign-in link.")
                             .foregroundStyle(.secondary)
                         Button(action: sendLink) {
                             Group {
                                 if session.sendingLink {
-                                    ProgressView("Sending link…").tint(.white)
+                                    ProgressView("Sending link…").tint(ZenithStyle.canvas)
                                 } else {
                                     Text("Continue with email").bold()
                                 }
@@ -91,13 +94,14 @@ private struct SignInScreen: View {
                             .frame(maxWidth: .infinity, minHeight: 32)
                         }
                         .buttonStyle(.borderedProminent)
+                        .foregroundStyle(ZenithStyle.canvas)
                         .disabled(email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.sendingLink || session.signingOut)
                     }
                 }
 
                 if let message = session.message {
                     Label(message, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ZenithStyle.negativeBalance)
                 }
             }
             .padding(24)
@@ -105,7 +109,8 @@ private struct SignInScreen: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 44)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(ZenithStyle.canvas)
+        .tint(ZenithStyle.accent)
         .onChange(of: session.message) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }

@@ -1,71 +1,71 @@
 {
-  "version": 1,
   "skills": {
     "architect": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "1daa4e312fd487288aad638031e3a7ca9508adfa15f5cb38f38de2914e4f04fb",
       "skillPath": "skills/architect/SKILL.md",
-      "computedHash": "ff57c65a06ca4047420113d1eaa18e5002bc657224688b9350a1f06d77204327"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "audit": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "2547dd1bb22e60048398153aceeb43f7fce3d8251c2d9627982c5cc4d887bb6a",
       "skillPath": "skills/audit/SKILL.md",
-      "computedHash": "a8d524118ce6d60911840ef31509f1f5551ce1099cb8fd8a241ed0859e5c62ed"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "check": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "1ae945920ec8869c36e58bb73e4c44da8f5bdc7bc5b9dec6d035215f4ccda3d3",
       "skillPath": "skills/check/SKILL.md",
-      "computedHash": "3f21e5cf83a65be1c0fd07fa9f4a75ae31f4f2d169d862be6aec6e6e7adb0382"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "debug": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "5a2c9cbcdec4647974882c46ab9d9efecc6d8ea4e3f32393632be8c1290ca904",
       "skillPath": "skills/debug/SKILL.md",
-      "computedHash": "bc5bffa19310d272abc205966b85f5f80d562ccfa16c39b1b92701026e676e30"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "develop": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "3bf42d7f47d79a6a4c1fd9faab0a16d37e0b4e616d00de4f611db61063d40cd6",
       "skillPath": "skills/develop/SKILL.md",
-      "computedHash": "42dc998560097e8fe95e78f08df574ef4e5110b9ceacdd5ae3fdf68808f51c59"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "document": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "2d4ab42a4ffe7cc64c340fefdbcaa2ce2a84110d9885c0c99b70a696024710d0",
       "skillPath": "skills/document/SKILL.md",
-      "computedHash": "90933443f204d2ed29c84730be87b7b5470f6819fccde6129aedad1df517fb92"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "scope": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "384dbf12c45824c6a4f676b954ce2fd9b9746fa714f781a25c567ef32400298e",
       "skillPath": "skills/scope/SKILL.md",
-      "computedHash": "cc3683a45b96c1b0ecb23f9aba64263be096cb3ef2487662c0fe7e7c3200fb70"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "supabase": {
-      "source": "supabase/agent-skills",
-      "sourceType": "github",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
       "skillPath": "skills/supabase/SKILL.md",
-      "computedHash": "211141fd078b4b3645803868528d54221bc7755d24d5c8af45a366785c151dba"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "supabase-postgres-best-practices": {
-      "source": "supabase/agent-skills",
-      "sourceType": "github",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
-      "computedHash": "e14e276241805c97dbcfe40dcbea1a3035269cc7293cac4b1832dda41a835e60"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "sync": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "5a88ad828e9845a79162c7b7c05222ac530dd1ca862a4a4e16092a40bdb4f59c",
       "skillPath": "skills/sync/SKILL.md",
-      "computedHash": "005f989b25192d3dbb4bf4e89630a3c31da8ea45dd77939102f263052309e409"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     },
     "test": {
-      "source": "jsmastery-pro/skills",
-      "sourceType": "github",
+      "computedHash": "45c9c47797331cac473fc8d03ad4d1098ddba1f00fb81c43af9379378b2c75c1",
       "skillPath": "skills/test/SKILL.md",
-      "computedHash": "87dd379cca618d8cb2ca3d5073ffa8be6755e5822e7834a3c0ebe06bd3853f1f"
+      "source": "jsmastery-pro/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
